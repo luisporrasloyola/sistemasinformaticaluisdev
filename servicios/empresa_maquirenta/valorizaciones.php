@@ -81,7 +81,8 @@ if ($field === 'bloqueado') {
     }
 }
 
-$find = db()->prepare('SELECT fecha FROM ' . $sourceTables[$site] . ' WHERE id = ?');
+$machineTable = $sourceTables[$site] . '_maquinarias';
+$find = db()->prepare('SELECT c.fecha, m.turno FROM ' . $sourceTables[$site] . ' c JOIN ' . $machineTable . ' m ON m.id = c.maquinaria_tipo_id WHERE c.id = ?');
 $find->execute([$recordId]);
 $record = $find->fetch();
 if (!$record) json_response(['ok' => false, 'message' => 'La charla ya no existe.'], 404);
@@ -103,18 +104,18 @@ try {
                 VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE costo_equipo = VALUES(costo_equipo)');
             $stmt->execute([$site, $recordId, $rawValue === '' ? null : $rawValue]);
         } else {
-            $stmt = db()->prepare('INSERT INTO empresa_maquirenta_valorizacion_ajustes_dia (central, fecha, ' . $field . ')
-                VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE ' . $field . ' = VALUES(' . $field . ')');
-            $stmt->execute([$site, $record['fecha'], $rawValue === '' ? null : $rawValue]);
+            $stmt = db()->prepare('INSERT INTO empresa_maquirenta_valorizacion_ajustes_dia (central, fecha, turno, ' . $field . ')
+                VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE ' . $field . ' = VALUES(' . $field . ')');
+            $stmt->execute([$site, $record['fecha'], $record['turno'], $rawValue === '' ? null : $rawValue]);
         }
     } elseif ($field === 'descuento' || $field === 'observaciones') {
         $stmt = db()->prepare("INSERT INTO empresa_maquirenta_valorizacion_detalles
-            (central, fecha, {$field}) VALUES (?, ?, ?)
+            (central, fecha, turno, {$field}) VALUES (?, ?, ?, ?)
             ON DUPLICATE KEY UPDATE {$field} = VALUES({$field})");
-        $stmt->execute([$site, $record['fecha'], $rawValue]);
+        $stmt->execute([$site, $record['fecha'], $record['turno'], $rawValue]);
     } elseif ($field === 'tarifa_supervisor') {
         $stmt = db()->prepare('INSERT INTO empresa_maquirenta_valorizacion_supervisor
-            (central, fecha, tarifa_supervisor) VALUES (?, ?, ?)
+            (central, fecha, turno, tarifa_supervisor) VALUES (?, ?, ?, ?)
             ON DUPLICATE KEY UPDATE tarifa_supervisor = VALUES(tarifa_supervisor)');
         $stmt->execute([$site, $record['fecha'], $rawValue]);
     } else {

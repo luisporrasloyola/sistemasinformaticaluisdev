@@ -8,19 +8,40 @@ require_any_module_access(['empresa_maquirenta.charla_preoperacional_santa_rosa'
 $action = (string)($_GET['action'] ?? $_POST['action'] ?? '');
 if (in_array($action, ['add_machinery','save','delete','delete_file'], true)) verify_csrf($_POST['csrf_token'] ?? null);
 
+$turno = (string) ($_POST['turno'] ?? $_GET['turno'] ?? 'dia');
+if (!in_array($turno, ['dia', 'noche', 'ambos'], true)) json_response(['ok'=>false,'message'=>'Turno no valido.'],422);
+if ($action === 'add_machinery' && $turno === 'ambos') json_response(['ok'=>false,'message'=>'Seleccione Turno Dia o Turno Noche para agregar maquinaria.'],422);
+// Validar el turno del elemento antes de leer, modificar o descargar sus registros.
+if (in_array($action, ['list','save','download'], true)) {
+    $machineId = (int) ($_POST['maquinaria_tipo_id'] ?? $_GET['maquinaria_tipo_id'] ?? 0);
+    $scope = db()->prepare('SELECT turno FROM empresa_maquirenta_santa_rosa_charla_preoperacional_maquinarias WHERE id = ? AND estado = 1');
+    $scope->execute([$machineId]);
+    $actualShift = $scope->fetchColumn();
+    if (!$actualShift || ($turno !== 'ambos' && $actualShift !== $turno)) json_response(['ok'=>false,'message'=>'La maquinaria no pertenece al turno seleccionado.'],404);
+}
+if (in_array($action, ['get','delete','delete_file','file'], true)) {
+    $scope = db()->prepare('SELECT m.turno FROM empresa_maquirenta_santa_rosa_charla_preoperacional c JOIN empresa_maquirenta_santa_rosa_charla_preoperacional_maquinarias m ON m.id = c.maquinaria_tipo_id WHERE c.id = ?');
+    $scope->execute([(int) ($_POST['id'] ?? $_GET['id'] ?? 0)]);
+    $actualShift = $scope->fetchColumn();
+    if (!$actualShift || ($turno !== 'ambos' && $actualShift !== $turno)) json_response(['ok'=>false,'message'=>'El registro no pertenece al turno seleccionado.'],404);
+}
+
+
 if ($action === 'list_machinery') {
-    json_response(['ok'=>true, 'rows'=>db()->query("SELECT id,nombre FROM empresa_maquirenta_santa_rosa_charla_preoperacional_maquinarias WHERE estado=1 ORDER BY id")->fetchAll()]);
+    $query = db()->prepare("SELECT id,nombre,turno FROM empresa_maquirenta_santa_rosa_charla_preoperacional_maquinarias WHERE estado=1" . ($turno === 'ambos' ? '' : ' AND turno = ?') . ' ORDER BY turno, id');
+    $query->execute($turno === 'ambos' ? [] : [$turno]);
+    json_response(['ok'=>true, 'rows'=>$query->fetchAll()]);
 }
 if ($action === 'add_machinery') {
     $name=trim((string)($_POST['nombre']??''));
     if ($name==='') json_response(['ok'=>false,'message'=>'Ingrese el nombre de la maquinaria.'],422);
     if (mb_strlen($name)>150) json_response(['ok'=>false,'message'=>'El nombre no puede superar 150 caracteres.'],422);
-    $q=db()->prepare('SELECT id,estado FROM empresa_maquirenta_santa_rosa_charla_preoperacional_maquinarias WHERE LOWER(nombre)=LOWER(:nombre) LIMIT 1');$q->execute(['nombre'=>$name]);$old=$q->fetch();
+    $q=db()->prepare('SELECT id,estado FROM empresa_maquirenta_santa_rosa_charla_preoperacional_maquinarias WHERE LOWER(nombre)=LOWER(:nombre) AND turno=:turno LIMIT 1');$q->execute(['nombre'=>$name,'turno'=>$turno]);$old=$q->fetch();
     if ($old) { if ((int)$old['estado']===1) json_response(['ok'=>false,'message'=>'Esta maquinaria ya existe.'],409); db()->prepare('UPDATE empresa_maquirenta_santa_rosa_charla_preoperacional_maquinarias SET nombre=:nombre,estado=1 WHERE id=:id')->execute(['nombre'=>$name,'id'=>$old['id']]); json_response(['ok'=>true,'id'=>(int)$old['id']]); }
-    db()->prepare('INSERT INTO empresa_maquirenta_santa_rosa_charla_preoperacional_maquinarias(nombre) VALUES(:nombre)')->execute(['nombre'=>$name]);json_response(['ok'=>true,'id'=>(int)db()->lastInsertId()]);
+    db()->prepare('INSERT INTO empresa_maquirenta_santa_rosa_charla_preoperacional_maquinarias(nombre,turno) VALUES(:nombre,:turno)')->execute(['nombre'=>$name,'turno'=>$turno]);json_response(['ok'=>true,'id'=>(int)db()->lastInsertId()]);
 }
 if ($action === 'list') {
-    $q=db()->prepare("SELECT i.*,m.nombre AS equipo,COALESCE(u.name,'') AS registered_by FROM empresa_maquirenta_santa_rosa_charla_preoperacional i JOIN empresa_maquirenta_santa_rosa_charla_preoperacional_maquinarias m ON m.id=i.maquinaria_tipo_id LEFT JOIN users u ON u.id=i.registered_by_user_id WHERE i.maquinaria_tipo_id=:id ORDER BY i.fecha DESC");$q->execute(['id'=>(int)($_GET['maquinaria_tipo_id']??0)]);json_response(['ok'=>true,'rows'=>$q->fetchAll()]);
+    $q=db()->prepare("SELECT i.*,m.nombre AS equipo,m.turno,COALESCE(u.name,'') AS registered_by FROM empresa_maquirenta_santa_rosa_charla_preoperacional i JOIN empresa_maquirenta_santa_rosa_charla_preoperacional_maquinarias m ON m.id=i.maquinaria_tipo_id LEFT JOIN users u ON u.id=i.registered_by_user_id WHERE i.maquinaria_tipo_id=:id ORDER BY i.fecha DESC");$q->execute(['id'=>(int)($_GET['maquinaria_tipo_id']??0)]);json_response(['ok'=>true,'rows'=>$q->fetchAll()]);
 }
 if ($action === 'get') {
     $q=db()->prepare('SELECT * FROM empresa_maquirenta_santa_rosa_charla_preoperacional WHERE id=:id');$q->execute(['id'=>(int)($_GET['id']??0)]);$row=$q->fetch();if(!$row)json_response(['ok'=>false,'message'=>'No se encontró la charla.'],404);json_response(['ok'=>true,'row'=>$row]);

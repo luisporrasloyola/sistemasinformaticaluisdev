@@ -7,6 +7,8 @@ require_once __DIR__ . '/../../includes/simple_xlsx.php';
 require_module_access('empresa_maquirenta.valorizaciones');
 
 $site = (string) ($_GET['sede'] ?? 'ventanilla');
+$shift = (string) ($_GET['turno'] ?? 'dia');
+if (!in_array($shift, ['dia', 'noche', 'ambos'], true)) $shift = 'dia';
 $sources = [
     'ventanilla' => ['charla' => 'empresa_maquirenta_charla_preoperacional', 'equipment' => 'empresa_maquirenta_charla_preoperacional_maquinarias', 'name' => 'Ventanilla'],
     'santa_rosa' => ['charla' => 'empresa_maquirenta_santa_rosa_charla_preoperacional', 'equipment' => 'empresa_maquirenta_santa_rosa_charla_preoperacional_maquinarias', 'name' => 'Santa Rosa'],
@@ -40,7 +42,7 @@ if ($dateFrom !== '' || $dateTo !== '') {
 $queries = [];
 $parameters = [];
 foreach (($site === 'consolidado' ? $sources : [$site => $sources[$site]]) as $key => $source) {
-    $queries[] = "SELECT c.id, c.fecha, m.nombre AS equipo, COALESCE(u.name, 'Sin usuario') AS registrado_por,
+    $queries[] = "SELECT c.id, c.fecha, m.turno, m.nombre AS equipo, COALESCE(u.name, 'Sin usuario') AS registrado_por,
         v.horas_trabajo, v.tarifa_equipo, v.movilizacion_desmovilizacion, s.tarifa_supervisor, d.descuento, d.observaciones,
         ae.costo_equipo AS ajuste_equipo, ad.costo_supervisor AS ajuste_supervisor, ad.total AS ajuste_total,
         COALESCE(b.bloqueado, 0) AS bloqueado, '{$source['name']}' AS central
@@ -48,20 +50,21 @@ foreach (($site === 'consolidado' ? $sources : [$site => $sources[$site]]) as $k
         JOIN {$source['equipment']} m ON m.id = c.maquinaria_tipo_id
         LEFT JOIN users u ON u.id = c.registered_by_user_id
         LEFT JOIN empresa_maquirenta_valorizacion_equipos v ON v.central = '{$key}' AND v.charla_id = c.id
-        LEFT JOIN empresa_maquirenta_valorizacion_supervisor s ON s.central = '{$key}' AND s.fecha = c.fecha
-        LEFT JOIN empresa_maquirenta_valorizacion_detalles d ON d.central = '{$key}' AND d.fecha = c.fecha
+        LEFT JOIN empresa_maquirenta_valorizacion_supervisor s ON s.central = '{$key}' AND s.fecha = c.fecha AND s.turno = m.turno
+        LEFT JOIN empresa_maquirenta_valorizacion_detalles d ON d.central = '{$key}' AND d.fecha = c.fecha AND d.turno = m.turno
         LEFT JOIN empresa_maquirenta_valorizacion_bloqueos b ON b.central = '{$key}' AND b.charla_id = c.id
         LEFT JOIN empresa_maquirenta_valorizacion_ajustes ae ON ae.central = '{$key}' AND ae.charla_id = c.id
-        LEFT JOIN empresa_maquirenta_valorizacion_ajustes_dia ad ON ad.central = '{$key}' AND ad.fecha = c.fecha
-        WHERE c.fecha BETWEEN ? AND ? AND COALESCE(b.bloqueado, 0) <> 1";
+        LEFT JOIN empresa_maquirenta_valorizacion_ajustes_dia ad ON ad.central = '{$key}' AND ad.fecha = c.fecha AND ad.turno = m.turno
+        WHERE c.fecha BETWEEN ? AND ? AND COALESCE(b.bloqueado, 0) <> 1" . ($shift === 'ambos' ? '' : ' AND m.turno = ?');
     array_push($parameters, $start, $end);
+    if ($shift !== 'ambos') $parameters[] = $shift;
 }
 $stmt = db()->prepare(implode(' UNION ALL ', $queries) . ' ORDER BY fecha DESC, central DESC, equipo, id');
 $stmt->execute($parameters);
 $groups = [];
 $recordCount = 0;
 while ($record = $stmt->fetch()) {
-    $groups[$record['fecha'] . '|' . $record['central']][] = $record;
+    $groups[$record['fecha'] . '|' . $record['central'] . '|' . $record['turno']][] = $record;
     $recordCount++;
 }
 
@@ -96,7 +99,7 @@ foreach ($groups as $records) {
         $previousDate = $date;
     }
     $style = $dayTones[$dayIndex % count($dayTones)];
-    $label = $displayDate($date) . ' · ' . $central . ' · ' . count($records) . (count($records) === 1 ? ' equipo' : ' equipos');
+    $label = $displayDate($date) . ' · ' . $central . ' · ' . ($records[0]['turno'] === 'noche' ? 'Turno Noche' : 'Turno Día') . ' · ' . count($records) . (count($records) === 1 ? ' equipo' : ' equipos');
     $groupCells = [];
     for ($column = 1; $column <= 14; $column++) $groupCells[] = xlsx_cell($column, $rowNumber, $column === 1 ? $label : '', $style);
     $sheetRows[] = xlsx_row($rowNumber, $groupCells, 24);
@@ -164,7 +167,7 @@ $lastRow = $rowNumber;
 $mergeXml = implode('', array_map(static fn (string $range): string => '<mergeCell ref="' . $range . '"/>', $merges));
 $sheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:N' . $lastRow . '"/><sheetViews><sheetView workbookViewId="0" showGridLines="0" zoomScale="85"/></sheetViews><cols><col min="1" max="1" width="8" customWidth="1"/><col min="2" max="3" width="16" customWidth="1"/><col min="4" max="4" width="24" customWidth="1"/><col min="5" max="5" width="27" customWidth="1"/><col min="6" max="6" width="44" customWidth="1"/><col min="7" max="7" width="17" customWidth="1"/><col min="8" max="13" width="24" customWidth="1"/><col min="14" max="14" width="44" customWidth="1"/></cols><sheetData>' . implode('', $sheetRows) . '</sheetData><mergeCells count="' . count($merges) . '">' . $mergeXml . '</mergeCells></worksheet>';
 $content = xlsx_package($sheet, 'Valorizaciones', true, true);
-$fileName = 'valorizaciones_' . $site . '_' . $start . '_' . $end . '.xlsx';
+$fileName = 'valorizaciones_' . $site . '_' . $shift . '_' . $start . '_' . $end . '.xlsx';
 header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 header('Content-Disposition: attachment; filename="' . $fileName . '"');
 header('Content-Length: ' . strlen($content));

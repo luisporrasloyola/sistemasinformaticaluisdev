@@ -9,6 +9,8 @@ if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month)) $month = date('Y-m');
 $site = (string) ($_GET['sede'] ?? 'ventanilla');
 if (!in_array($site, ['ventanilla', 'santa_rosa', 'consolidado'], true)) $site = 'ventanilla';
 $siteName = ['ventanilla' => 'Ventanilla', 'santa_rosa' => 'Santa Rosa', 'consolidado' => 'ambas centrales'][$site];
+$shift = (string) ($_GET['turno'] ?? 'dia');
+if (!in_array($shift, ['dia', 'noche', 'ambos'], true)) $shift = 'dia';
 $showExcluded = is_admin() && ($_GET['mostrar_excluidos'] ?? '') === '1';
 $sources = [
     'ventanilla' => ['charla' => 'empresa_maquirenta_charla_preoperacional', 'equipment' => 'empresa_maquirenta_charla_preoperacional_maquinarias', 'name' => 'Ventanilla'],
@@ -36,7 +38,7 @@ if ($dateFrom !== '' || $dateTo !== '') {
         $rangeActive = true;
     }
 }
-$chipFilter = ['mes' => $month];
+$chipFilter = ['mes' => $month, 'turno' => $shift];
 if ($showExcluded) $chipFilter['mostrar_excluidos'] = '1';
 if ($rangeActive) {
     $chipFilter['desde'] = $dateFrom;
@@ -46,7 +48,7 @@ $selectedSources = $site === 'consolidado' ? $sources : [$site => $sources[$site
 $queries = [];
 $parameters = [];
 foreach ($selectedSources as $sourceKey => $source) {
-    $queries[] = "SELECT c.id, c.fecha, m.nombre AS equipo, COALESCE(u.name, 'Sin usuario') AS registrado_por,
+    $queries[] = "SELECT c.id, c.fecha, m.turno, m.nombre AS equipo, COALESCE(u.name, 'Sin usuario') AS registrado_por,
         v.horas_trabajo, v.tarifa_equipo, v.movilizacion_desmovilizacion, s.tarifa_supervisor, d.descuento, d.observaciones,
         ae.costo_equipo AS ajuste_equipo, ad.costo_supervisor AS ajuste_supervisor, ad.total AS ajuste_total,
         COALESCE(b.bloqueado, 0) AS bloqueado,
@@ -55,18 +57,21 @@ foreach ($selectedSources as $sourceKey => $source) {
         JOIN {$source['equipment']} m ON m.id = c.maquinaria_tipo_id
         LEFT JOIN users u ON u.id = c.registered_by_user_id
         LEFT JOIN empresa_maquirenta_valorizacion_equipos v ON v.central = '{$sourceKey}' AND v.charla_id = c.id
-        LEFT JOIN empresa_maquirenta_valorizacion_supervisor s ON s.central = '{$sourceKey}' AND s.fecha = c.fecha
-        LEFT JOIN empresa_maquirenta_valorizacion_detalles d ON d.central = '{$sourceKey}' AND d.fecha = c.fecha
+        LEFT JOIN empresa_maquirenta_valorizacion_supervisor s ON s.central = '{$sourceKey}' AND s.fecha = c.fecha AND s.turno = m.turno
+        LEFT JOIN empresa_maquirenta_valorizacion_detalles d ON d.central = '{$sourceKey}' AND d.fecha = c.fecha AND d.turno = m.turno
         LEFT JOIN empresa_maquirenta_valorizacion_bloqueos b ON b.central = '{$sourceKey}' AND b.charla_id = c.id
         LEFT JOIN empresa_maquirenta_valorizacion_ajustes ae ON ae.central = '{$sourceKey}' AND ae.charla_id = c.id
-        LEFT JOIN empresa_maquirenta_valorizacion_ajustes_dia ad ON ad.central = '{$sourceKey}' AND ad.fecha = c.fecha
-        WHERE c.fecha BETWEEN ? AND ?" . ($showExcluded ? '' : ' AND COALESCE(b.bloqueado, 0) <> 1');
+        LEFT JOIN empresa_maquirenta_valorizacion_ajustes_dia ad ON ad.central = '{$sourceKey}' AND ad.fecha = c.fecha AND ad.turno = m.turno
+        WHERE c.fecha BETWEEN ? AND ?" . ($showExcluded ? '' : ' AND COALESCE(b.bloqueado, 0) <> 1') . ($shift === 'ambos' ? '' : ' AND m.turno = ?');
     array_push($parameters, $start, $end);
+    if ($shift !== 'ambos') $parameters[] = $shift;
 }
-$stmt = db()->prepare(implode(' UNION ALL ', $queries) . ' ORDER BY fecha DESC, central DESC, equipo, id');
-$stmt->execute($parameters);
 $groups = [];
-foreach ($stmt->fetchAll() as $record) $groups[$record['fecha'] . '|' . $record['central']][] = $record;
+if ($queries) {
+    $stmt = db()->prepare(implode(' UNION ALL ', $queries) . ' ORDER BY fecha DESC, central DESC, equipo, id');
+    $stmt->execute($parameters);
+    foreach ($stmt->fetchAll() as $record) $groups[$record['fecha'] . '|' . $record['central'] . '|' . $record['turno']][] = $record;
+}
 function valuation_input_number(int|float|string $value): string
 {
     $number = (string) $value;
@@ -75,6 +80,13 @@ function valuation_input_number(int|float|string $value): string
 require __DIR__ . '/../../includes/header.php';
 ?>
 <style>
+.valuation-heading-details{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
+.valuation-heading-details>p{margin:0}
+.valuation-shifts{display:flex;gap:.5rem;flex-wrap:wrap;margin:0;padding:0;border:0}
+.valuation-shift-choice{display:inline-flex;align-items:center;gap:.45rem;padding:.4rem .75rem;border:1px solid #cbd8e8;border-radius:8px;background:#fff;color:#425575;font-size:.8rem;font-weight:700;cursor:pointer}
+.valuation-shift-choice:has(input:checked){border-color:#2563eb;background:#eff6ff;color:#17427e}
+.valuation-shift-choice input{margin:0;accent-color:#2563eb;cursor:pointer}
+.valuation-shift-choice:focus-within{outline:2px solid #93c5fd;outline-offset:2px}
 .valuation-toolbar{display:flex;align-items:end;justify-content:space-between;gap:1rem;flex-wrap:wrap;padding:1rem 1.1rem;border:1px solid #dbe6f5;border-radius:12px;background:linear-gradient(120deg,#f5f9ff,#fbfdff)}
 .valuation-toolbar-sites{display:grid;gap:.45rem}
 .valuation-toolbar-label{font-size:.69rem;font-weight:800;letter-spacing:.075em;text-transform:uppercase;color:#526c91}
@@ -144,7 +156,13 @@ require __DIR__ . '/../../includes/header.php';
 .valuation-visibility .btn:hover,.valuation-visibility .btn:focus-visible{background:#a66b16;border-color:#a66b16;color:#fff}
 @media(max-width:640px){.valuation-toolbar{align-items:stretch;padding:.85rem}.valuation-period-form{width:100%}.valuation-total{padding:.85rem;gap:.5rem}.valuation-total-amount{font-size:1.15rem}}
 </style>
-<div class="page-title"><div><h1>Valorizaciones</h1><p>Costos diarios según Charla preoperacional.</p></div></div>
+<div class="page-title"><div><h1>Valorizaciones</h1><div class="valuation-heading-details"><p>Costos diarios según Charla preoperacional.</p>
+    <fieldset class="valuation-shifts"><legend class="visually-hidden">Turno de valorización</legend>
+        <label class="valuation-shift-choice" for="valuationDayShift"><input type="radio" id="valuationDayShift" name="turno" value="dia" form="valuationPeriodForm"<?= $shift === 'dia' ? ' checked' : '' ?>>Turno Día</label>
+        <label class="valuation-shift-choice" for="valuationNightShift"><input type="radio" id="valuationNightShift" name="turno" value="noche" form="valuationPeriodForm"<?= $shift === 'noche' ? ' checked' : '' ?>>Turno Noche</label>
+        <label class="valuation-shift-choice" for="valuationBothShifts"><input type="radio" id="valuationBothShifts" name="turno" value="ambos" form="valuationPeriodForm"<?= $shift === 'ambos' ? ' checked' : '' ?>>Ambos turnos</label>
+    </fieldset>
+</div></div></div>
 <section class="work-panel" id="valuationPanel">
     <div class="valuation-toolbar mb-3">
         <div class="valuation-toolbar-sites"><span class="valuation-toolbar-label">Central térmica</span><nav class="d-flex gap-2 flex-wrap" aria-label="Central térmica">
@@ -163,7 +181,7 @@ require __DIR__ . '/../../includes/header.php';
                     <label class="valuation-date-field" for="valuationTo">Hasta <input class="form-control" type="date" id="valuationTo" name="hasta" value="<?= e($dateTo) ?>"<?= $periodMode === 'mes' ? ' disabled' : ' required' ?>></label>
                 </div>
                 <button class="btn btn-outline-primary" type="submit">Ver</button>
-                <a class="btn btn-outline-success" href="<?= e(APP_URL . '/servicios/empresa_maquirenta/descargar_valorizaciones_excel.php?' . http_build_query(['sede' => $site] + $chipFilter)) ?>" aria-label="Descargar valorizaciones visibles en Excel" title="Descargar valorizaciones visibles en Excel"><i class="fa-solid fa-file-excel" aria-hidden="true"></i> Excel</a>
+                <?php if ($shift !== 'noche' || $groups): ?><a class="btn btn-outline-success" href="<?= e(APP_URL . '/servicios/empresa_maquirenta/descargar_valorizaciones_excel.php?' . http_build_query(['sede' => $site] + $chipFilter)) ?>" aria-label="Descargar valorizaciones visibles en Excel" title="Descargar valorizaciones visibles en Excel"><i class="fa-solid fa-file-excel" aria-hidden="true"></i> Excel</a><?php else: ?><span class="btn btn-outline-success disabled" aria-disabled="true" title="Turno Noche aún no tiene registros"><i class="fa-solid fa-file-excel" aria-hidden="true"></i> Excel</span><?php endif; ?>
             </div>
         </form>
     </div>
@@ -172,7 +190,9 @@ require __DIR__ . '/../../includes/header.php';
     <div class="valuation-visibility"><a class="btn btn-sm btn-outline-secondary" href="?<?= e(http_build_query(['sede' => $site] + array_diff_key($chipFilter, ['mostrar_excluidos' => true]) + ($showExcluded ? [] : ['mostrar_excluidos' => '1']))) ?>"><?= $showExcluded ? 'Ocultar desactivados' : 'Mostrar desactivados' ?></a></div>
     <?php endif; ?>
     <?php if (!$groups): ?>
+        <?php if ($shift === 'noche'): ?><p class="text-center text-muted py-5 mb-0">Turno Noche aún no tiene registros.</p><?php else: ?>
         <p class="text-center text-muted py-5 mb-0">No hay charlas preoperacionales de <?= e($siteName) ?> para <?= $rangeActive ? 'las fechas seleccionadas' : 'este mes' ?>.</p>
+        <?php endif; ?>
     <?php else: ?>
     <div class="valuation-table-wrap"><table class="table valuation-table">
         <thead><tr><th class="valuation-number" scope="col">Nro.</th><th class="valuation-counted-cell" scope="col"><label class="valuation-count-all"><input type="checkbox" data-count-all aria-label="Contabilizar todos los registros visibles" title="Incluir o excluir todos los registros visibles"></label></th><th>Fecha</th><th>Equipo</th><th>Registrado por</th><th>Movilización y Desmovilización</th><th>Horas de trabajo</th><th>Costo por hora del equipo</th><th>Costo hora supervisor + RT</th><th>Costo por día del equipo</th><th>Costo día supervisor + RT</th><th>Descuento</th><th>Total</th><th>Observaciones</th></tr></thead>
@@ -191,7 +211,7 @@ require __DIR__ . '/../../includes/header.php';
             $displayDate = (new DateTimeImmutable($date))->format('d/m/Y');
             $groupTone = $groupTones[$dayIndex % count($groupTones)];
         ?>
-            <tr class="valuation-date-row valuation-group-<?= $groupTone ?>" data-valuation-date="<?= e($groupKey) ?>"><td class="valuation-number" aria-hidden="true"></td><td class="valuation-counted-cell" aria-hidden="true"></td><td colspan="12"><div class="valuation-date-label"><i class="fa-regular fa-calendar" aria-hidden="true"></i><span><?= e($displayDate) ?></span><?php if ($site === 'consolidado'): ?><span class="valuation-count"><?= e($records[0]['central']) ?></span><?php endif; ?><span class="valuation-count"><?= count($records) ?> <?= count($records) === 1 ? 'equipo' : 'equipos' ?></span></div></td></tr>
+            <tr class="valuation-date-row valuation-group-<?= $groupTone ?>" data-valuation-date="<?= e($groupKey) ?>"><td class="valuation-number" aria-hidden="true"></td><td class="valuation-counted-cell" aria-hidden="true"></td><td colspan="12"><div class="valuation-date-label"><i class="fa-regular fa-calendar" aria-hidden="true"></i><span><?= e($displayDate) ?></span><span class="valuation-count"><?= $records[0]['turno'] === 'noche' ? 'Turno Noche' : 'Turno Día' ?></span><?php if ($site === 'consolidado'): ?><span class="valuation-count"><?= e($records[0]['central']) ?></span><?php endif; ?><span class="valuation-count"><?= count($records) ?> <?= count($records) === 1 ? 'equipo' : 'equipos' ?></span></div></td></tr>
             <?php foreach ($records as $index => $record):
                 $equipmentName = mb_strtolower(trim((string) $record['equipo']), 'UTF-8');
                 $defaultRate = str_contains($equipmentName, 'montacarga') ? 95
@@ -216,6 +236,12 @@ require __DIR__ . '/../../includes/header.php';
 </section>
 <script>
 (() => {
+    document.querySelectorAll('.valuation-shifts input[name="turno"]').forEach(input => input.addEventListener('change', () => {
+        if (!input.checked) return;
+        const url = new URL(window.location.href);
+        url.searchParams.set('turno', input.value);
+        window.location.assign(url.href);
+    }));
     const panel = document.getElementById('valuationPanel');
     const periodMode = document.getElementById('valuationPeriodMode');
     const periodMonth = document.getElementById('valuationMonth');
