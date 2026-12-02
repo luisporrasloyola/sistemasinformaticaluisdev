@@ -303,6 +303,7 @@ if ($workerId > 0) {
     }
     $savedEdits = [];
     $expensesByDate = [];
+    $honorariosByDate = [];
     $outgoingExpensesByDate = [];
     $depositsByDate = [];
     $depositPhotosByDate = [];
@@ -319,6 +320,9 @@ if ($workerId > 0) {
         $expensesStmt = db()->prepare("SELECT mark_date, amount, reason FROM finance_personal_additional_expenses WHERE worker_id = ? AND mark_date IN ($placeholders) ORDER BY mark_date, sort_order, id");
         $expensesStmt->execute(array_merge([$workerId], $selectedDates));
         foreach ($expensesStmt as $expense) $expensesByDate[(string) $expense['mark_date']][] = ['amount' => (string) $expense['amount'], 'reason' => (string) $expense['reason']];
+        $honorariosStmt = db()->prepare("SELECT mark_date, amount, reason FROM finance_personal_honorarios_detalle WHERE worker_id = ? AND mark_date IN ($placeholders) ORDER BY mark_date, sort_order, id");
+        $honorariosStmt->execute(array_merge([$workerId], $selectedDates));
+        foreach ($honorariosStmt as $item) $honorariosByDate[(string) $item['mark_date']][] = ['amount' => (string) $item['amount'], 'reason' => (string) $item['reason']];
     }
     $displayDays = $markedDays;
     foreach ($initialDays as $date) {
@@ -555,10 +559,11 @@ require __DIR__ . '/../../includes/header.php';
     </div>
     <div class="table-responsive">
         <table class="table table-hover align-middle mb-0" id="personalPerDiemTable">
-            <thead class="table-light"><tr><th>Fecha</th><th>Ubicación</th><th>Proyecto</th><th>Viáticos</th><th>Observaciones</th><th>Gastos adicionales</th><th>Motivo</th><th>Honorarios</th><th>Total</th><th>Depósitos</th><th>Saldo restante</th><th>Registrado por</th><th>Acción</th></tr></thead>
+            <thead class="table-light"><tr><th>Fecha</th><th>Ubicación</th><th>Proyecto</th><th>Viáticos</th><th>Observaciones</th><th>Gastos adicionales</th><th>Motivo</th><th>Honorarios</th><th>Motivo</th><th>Total</th><th>Depósitos</th><th>Saldo restante</th><th>Registrado por</th><th>Acción</th></tr></thead>
             <tbody>
                 <?php foreach ($displayDays as $date => $mark): $automaticPerDiem = personal_per_diem((string) ($mark['project_name'] ?? ''), $date); $savedEdit = $savedEdits[$date] ?? null; $perDiem = $savedEdit && $savedEdit['amount_override'] !== null ? (float) $savedEdit['amount_override'] : $automaticPerDiem; $honorarios = $savedEdit && $savedEdit['honorarios'] !== null ? (float) $savedEdit['honorarios'] : null; $manualExpenses = $expensesByDate[$date] ?? []; $expenses = array_merge($manualExpenses, $outgoingExpensesByDate[$date] ?? []); $additionalTotal = array_sum(array_map(static fn($item) => (float) $item['amount'], $expenses)); $observations = (string) ($savedEdit['observations'] ?? ''); $editorId = (int) ($savedEdit['updated_by_user_id'] ?? 0); $canEditExpense = !is_personal_role() || $editorId === 0 || $editorId === (int) (current_user()['id'] ?? 0); $editorName = trim((string) ($savedEdit['registered_by'] ?? '')); $editorRole = (string) ($savedEdit['registered_by_role'] ?? ''); $editLockMessage = $editorRole === 'Administrador' ? 'Este registro fue modificado o registrado por el Administrador: ' . ($editorName !== '' ? $editorName : 'el usuario responsable') . '. Para modificarlo, comuníquese con el Administrador.' : 'Este registro fue modificado o registrado por ' . ($editorName !== '' ? $editorName : 'otro usuario') . '. Solo puede modificar los registros que usted mismo realizó.'; $total = $perDiem !== null || $expenses || $honorarios !== null ? (float) ($perDiem ?? 0) + $additionalTotal + (float) ($honorarios ?? 0) : null; if (!$isDateRange) { $periodPerDiemTotal += (float) ($perDiem ?? 0); $periodHonorariosTotal += (float) ($honorarios ?? 0); $periodExpenseTotal += (float) ($total ?? 0); } ?>
-                <tr data-deposit-adjustment="<?= e((string) ($savedEdit['deposit_adjustment'] ?? '0.00')) ?>" data-deposit-base="<?= number_format((($depositsByDate[$date] ?? 0) - (int) round((float) ($savedEdit['deposit_adjustment'] ?? 0) * 100)) / 100, 2, '.', '') ?>">
+                <?php $honorarioItems = $honorariosByDate[$date] ?? ($honorarios !== null ? [['amount' => (string) $savedEdit['honorarios'], 'reason' => '']] : []); ?>
+                <tr data-honorario-items="<?= e(json_encode($honorarioItems, JSON_UNESCAPED_UNICODE)) ?>" data-deposit-adjustment="<?= e((string) ($savedEdit['deposit_adjustment'] ?? '0.00')) ?>" data-deposit-base="<?= number_format((($depositsByDate[$date] ?? 0) - (int) round((float) ($savedEdit['deposit_adjustment'] ?? 0) * 100)) / 100, 2, '.', '') ?>">
                     <td class="text-nowrap"><?= e(date('d/m/Y', strtotime($date))) ?></td>
                     <td><?= e(($mark['location_name'] ?? null) ?: '—') ?></td>
                     <td><?= e(($mark['project_name'] ?? null) ?: '—') ?></td>
@@ -566,7 +571,8 @@ require __DIR__ . '/../../includes/header.php';
                     <td class="per-diem-observations-cell" style="white-space:pre-line"><?= $observations !== '' ? e($observations) : '—' ?></td>
                     <td class="additional-expense-cell text-nowrap"><?php if ($expenses): foreach ($expenses as $expenseIndex => $expense): ?><div class="expense-display-line expense-paired expense-pair-<?= $expenseIndex % 4 ?>"><span>S/ <?= number_format((float) $expense['amount'], 2, '.', ',') ?></span><svg class="expense-pair-arrow" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"><path class="expense-pair-arrow-line" d="M2 10 C30 8 48 12 96 10"/><path class="expense-pair-arrow-tip" d="M84 3 L97 10 L84 17"/></svg></div><?php endforeach; else: ?>—<?php endif; ?></td>
                     <td class="additional-reason-cell"><?php if ($expenses): foreach ($expenses as $expenseIndex => $expense): ?><div class="expense-display-line expense-paired expense-pair-<?= $expenseIndex % 4 ?>"><?= $expense['reason'] !== '' ? e($expense['reason']) : '—' ?></div><?php endforeach; else: ?>—<?php endif; ?></td>
-                    <td class="honorarios-cell text-nowrap"><?= $honorarios !== null ? 'S/ ' . number_format($honorarios, 2, '.', ',') : '—' ?></td>
+                    <td class="honorarios-cell text-nowrap"><?php if ($honorarioItems): foreach ($honorarioItems as $itemIndex => $item): ?><div class="expense-display-line expense-paired expense-pair-<?= $itemIndex % 4 ?>"><span>S/ <?= number_format((float) $item['amount'], 2, '.', ',') ?></span><svg class="expense-pair-arrow" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"><path class="expense-pair-arrow-line" d="M2 10 C30 8 48 12 96 10"/><path class="expense-pair-arrow-tip" d="M84 3 L97 10 L84 17"/></svg></div><?php endforeach; else: ?>—<?php endif; ?></td>
+                    <td class="honorarios-reason-cell"><?php if ($honorarioItems): foreach ($honorarioItems as $itemIndex => $item): ?><div class="expense-display-line expense-paired expense-pair-<?= $itemIndex % 4 ?>"><?= $item['reason'] !== '' ? e($item['reason']) : '—' ?></div><?php endforeach; else: ?>—<?php endif; ?></td>
                     <td class="total-expense-cell text-nowrap"><?= $total !== null ? 'S/ ' . number_format($total, 2, '.', ',') : '—' ?></td>
                     <td class="deposit-amount-cell text-nowrap"><?= isset($depositsByDate[$date]) ? 'S/ ' . number_format($depositsByDate[$date] / 100, 2, '.', ',') : '—' ?></td>
                     <td class="remaining-balance-cell text-nowrap"><?= isset($remainingByDate[$date]) ? 'S/ ' . number_format($remainingByDate[$date] / 100, 2, '.', ',') : '—' ?></td>
@@ -574,9 +580,9 @@ require __DIR__ . '/../../includes/header.php';
                     <td class="per-diem-actions-cell"><div class="d-flex gap-1"><button class="btn btn-sm btn-outline-primary edit-personal-per-diem" type="button" data-mark-date="<?= e($date) ?>" data-automatic="<?= $automaticPerDiem !== null ? (int) $automaticPerDiem : '' ?>" data-override="<?= $savedEdit && $savedEdit['amount_override'] !== null ? e((string) $savedEdit['amount_override']) : '' ?>" data-honorarios="<?= $savedEdit && $savedEdit['honorarios'] !== null ? e((string) $savedEdit['honorarios']) : '' ?>" data-expenses="<?= e(json_encode($manualExpenses, JSON_UNESCAPED_UNICODE)) ?>" data-linked-expenses="<?= e(json_encode($outgoingExpensesByDate[$date] ?? [], JSON_UNESCAPED_UNICODE)) ?>" data-observations="<?= e($observations) ?>" data-can-edit="<?= $canEditExpense ? '1' : '0' ?>" data-lock-message="<?= e($editLockMessage) ?>" aria-label="<?= $canEditExpense ? 'Editar' : 'Consultar restricción de edición' ?> de gastos del <?= e(date('d/m/Y', strtotime($date))) ?>" title="<?= $canEditExpense ? 'Editar gastos' : 'Edición restringida' ?>"><i class="fa-solid fa-pen" aria-hidden="true"></i></button><?php if (!empty($depositPhotosByDate[$date])): ?><button class="btn btn-sm btn-outline-primary view-personal-deposits" type="button" data-bs-toggle="modal" data-bs-target="#personalDepositPhotosModal" data-deposit-photos="<?= e(json_encode($depositPhotosByDate[$date])) ?>" data-date="<?= e(date('d/m/Y', strtotime($date))) ?>" aria-label="Ver comprobantes de depósitos del <?= e(date('d/m/Y', strtotime($date))) ?>" title="Ver comprobantes de depósitos"><i class="fa-solid fa-file-image" aria-hidden="true"></i></button><?php endif; ?></div></td>
                 </tr>
                 <?php endforeach; ?>
-                <?php if (!$displayDays): ?><tr><td colspan="13" class="text-center text-muted py-4">No hay marcaciones ni depósitos en el periodo seleccionado.</td></tr><?php endif; ?>
+                <?php if (!$displayDays): ?><tr><td colspan="14" class="text-center text-muted py-4">No hay marcaciones ni depósitos en el periodo seleccionado.</td></tr><?php endif; ?>
             </tbody>
-            <?php if ($displayDays): ?><tfoot><tr><td colspan="3"></td><td class="text-nowrap" aria-label="Total de viáticos">S/ <?= number_format($periodPerDiemTotal, 2, '.', ',') ?></td><td colspan="3"></td><td class="text-nowrap" aria-label="Total de honorarios">S/ <?= number_format($periodHonorariosTotal, 2, '.', ',') ?></td><td class="text-nowrap" aria-label="Total de gastos">S/ <?= number_format($periodExpenseTotal, 2, '.', ',') ?></td><td class="text-nowrap" aria-label="Total de depósitos">S/ <?= number_format($periodDepositTotalCents / 100, 2, '.', ',') ?></td><td colspan="3"></td></tr></tfoot><?php endif; ?>
+            <?php if ($displayDays): ?><tfoot><tr><td colspan="3"></td><td class="text-nowrap" aria-label="Total de viáticos">S/ <?= number_format($periodPerDiemTotal, 2, '.', ',') ?></td><td colspan="3"></td><td class="text-nowrap" aria-label="Total de honorarios">S/ <?= number_format($periodHonorariosTotal, 2, '.', ',') ?></td><td></td><td class="text-nowrap" aria-label="Total de gastos">S/ <?= number_format($periodExpenseTotal, 2, '.', ',') ?></td><td class="text-nowrap" aria-label="Total de depósitos">S/ <?= number_format($periodDepositTotalCents / 100, 2, '.', ',') ?></td><td colspan="3"></td></tr></tfoot><?php endif; ?>
         </table>
     </div>
     <?php if ($isDateRange && $totalPages > 1): ?>
@@ -644,12 +650,13 @@ require __DIR__ . '/../../includes/header.php';
 #personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(5) { width:210px; }
 #personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(6) { width:185px; }
 #personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(7) { width:255px; }
-#personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(8) { width:115px; }
-#personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(9) { width:105px; }
-#personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(10) { width:160px; }
-#personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(11) { width:125px; }
-#personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(12) { width:100px; }
-#personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(13) { width:85px; }
+#personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(8) { width:185px; }
+#personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(9) { width:255px; }
+#personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(10) { width:105px; }
+#personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(11) { width:160px; }
+#personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(12) { width:125px; }
+#personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(13) { width:100px; }
+#personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(14) { width:85px; }
 #personalPerDiemTable thead th { padding:.65rem .25rem; background:#f7f9fc; border-bottom:1px solid #cbd8eb; color:#0f172a; font-size:.62rem; font-weight:800; text-transform:uppercase; vertical-align:middle; white-space:normal; overflow-wrap:anywhere; }
 #personalPerDiemTable thead th:nth-child(1) { width:7%; }
 #personalPerDiemTable thead th:nth-child(2) { width:7%; }
@@ -658,12 +665,13 @@ require __DIR__ . '/../../includes/header.php';
 #personalPerDiemTable thead th:nth-child(5) { width:6%; }
 #personalPerDiemTable thead th:nth-child(6) { width:10%; }
 #personalPerDiemTable thead th:nth-child(7) { width:13%; }
-#personalPerDiemTable thead th:nth-child(8) { width:7%; }
-#personalPerDiemTable thead th:nth-child(9) { width:7%; }
+#personalPerDiemTable thead th:nth-child(8) { width:10%; }
+#personalPerDiemTable thead th:nth-child(9) { width:13%; }
 #personalPerDiemTable thead th:nth-child(10) { width:8%; }
 #personalPerDiemTable thead th:nth-child(11) { width:8%; }
 #personalPerDiemTable thead th:nth-child(12) { width:6%; }
 #personalPerDiemTable thead th:nth-child(13) { width:7%; }
+#personalPerDiemTable thead th:nth-child(14) { width:7%; }
 #personalPerDiemTable tbody td { padding:.5rem .25rem; border-bottom:1px solid #dce5f0; font-size:.72rem; vertical-align:middle; overflow-wrap:anywhere; }
 #personalPerDiemTable tbody tr:hover:not(.per-diem-editing) td { background:#f8fbff; }
 #personalPerDiemTable tbody tr:last-child td { border-bottom:0; }
@@ -693,9 +701,8 @@ require __DIR__ . '/../../includes/header.php';
 #personalPerDiemTable.per-diem-bulk-mode { min-width:1350px; table-layout:auto; }
 #personalPerDiemTable .bulk-linked-expense { padding:4px 0; color:#52627a; font-size:.76rem; white-space:normal; }
 #personalPerDiemTable .per-diem-observations-cell:has(textarea) { min-width:260px; white-space:normal!important; }
-#personalPerDiemTable .additional-expense-cell:has(input) { min-width:185px; }
-#personalPerDiemTable .additional-reason-cell:has(textarea) { min-width:220px; white-space:normal!important; }
-#personalPerDiemTable .honorarios-cell:has(input) { min-width:130px; }
+#personalPerDiemTable .additional-expense-cell:has(input),#personalPerDiemTable .honorarios-cell:has(input) { min-width:185px; }
+#personalPerDiemTable .additional-reason-cell:has(textarea),#personalPerDiemTable .honorarios-reason-cell:has(textarea) { min-width:220px; white-space:normal!important; }
 #personalPerDiemTable .bulk-honorarios-toggle { display:flex; align-items:center; gap:5px; margin-bottom:4px; font-size:.72rem; white-space:nowrap; }
 #personalPerDiemTable .bulk-honorarios-toggle input { margin:0; }
 #personalPerDiemTable .expense-display-line { min-height:2rem; padding:.25rem 0; border-bottom:1px solid #e5eaf0; }
@@ -704,9 +711,9 @@ require __DIR__ . '/../../includes/header.php';
 #personalPerDiemTable .expense-pair-1 { --expense-pair-bg:#eaf8ef; --expense-pair-accent:#168451; --expense-pair-border:#bce6cc; }
 #personalPerDiemTable .expense-pair-2 { --expense-pair-bg:#fff3e5; --expense-pair-accent:#b65b0a; --expense-pair-border:#f7d6ad; }
 #personalPerDiemTable .expense-pair-3 { --expense-pair-bg:#f3edff; --expense-pair-accent:#7140b8; --expense-pair-border:#d9c6fa; }
-#personalPerDiemTable .additional-expense-cell .expense-paired,#personalPerDiemTable .additional-reason-cell .expense-paired { position:relative; box-sizing:border-box; margin-bottom:3px; padding:.3rem .4rem; border:0; border-radius:5px; background:var(--expense-pair-bg); color:#172b4d; }
-#personalPerDiemTable .additional-expense-cell .expense-paired { font-weight:700; }
-#personalPerDiemTable .additional-expense-cell .expense-display-line.expense-paired { display:flex; align-items:center; }
+#personalPerDiemTable .additional-expense-cell .expense-paired,#personalPerDiemTable .additional-reason-cell .expense-paired,#personalPerDiemTable .honorarios-cell .expense-paired,#personalPerDiemTable .honorarios-reason-cell .expense-paired { position:relative; box-sizing:border-box; margin-bottom:3px; padding:.3rem .4rem; border:0; border-radius:5px; background:var(--expense-pair-bg); color:#172b4d; }
+#personalPerDiemTable .additional-expense-cell .expense-paired,#personalPerDiemTable .honorarios-cell .expense-paired { font-weight:700; }
+#personalPerDiemTable .additional-expense-cell .expense-display-line.expense-paired,#personalPerDiemTable .honorarios-cell .expense-display-line.expense-paired { display:flex; align-items:center; }
 #personalPerDiemTable .expense-pair-arrow { flex:1 1 0; min-width:15px; height:20px; margin-left:6px; margin-right:-10px; overflow:visible; pointer-events:none; }
 #personalPerDiemTable .expense-pair-arrow path { fill:none; stroke-linecap:round; stroke-linejoin:round; vector-effect:non-scaling-stroke; }
 #personalPerDiemTable .expense-pair-arrow-line { stroke:var(--expense-pair-accent); stroke-width:3; }
@@ -715,7 +722,9 @@ require __DIR__ . '/../../includes/header.php';
 #personalPerDiemTable .expense-manual-amount .expense-pair-arrow { flex:0 0 30px; width:30px; margin-left:0; margin-right:-10px; }
 #personalPerDiemTable .expense-manual-amount .form-control { flex:1 1 0; min-width:0; }
 #personalPerDiemTable .expense-edit-line { min-height:2.75rem; margin-bottom:.35rem; }
-#personalPerDiemTable .additional-reason-list > .expense-edit-line,#personalPerDiemTable .bulk-expense-reasons > .expense-edit-line { display:flex; align-items:center; }
+#personalPerDiemTable .additional-reason-list > .expense-edit-line,#personalPerDiemTable .bulk-expense-reasons > .expense-edit-line,#personalPerDiemTable .honorario-reason-list > .expense-edit-line,#personalPerDiemTable .bulk-honorario-reasons > .expense-edit-line { display:flex; align-items:center; }
+#personalPerDiemTable tr.per-diem-editing > .honorarios-cell,#personalPerDiemTable tr.per-diem-editing > .honorarios-reason-cell,#personalPerDiemTable tr.per-diem-bulk-editing > .honorarios-cell,#personalPerDiemTable tr.per-diem-bulk-editing > .honorarios-reason-cell { vertical-align:top; }
+#personalPerDiemTable tr.per-diem-editing .add-additional-expense,#personalPerDiemTable tr.per-diem-editing .add-honorario,#personalPerDiemTable tr.per-diem-bulk-editing .bulk-add-expense,#personalPerDiemTable tr.per-diem-bulk-editing .bulk-add-honorario { display:block; margin-top:0!important; }
 #personalPerDiemTable .additional-expense-cell > .bulk-linked-expense,#personalPerDiemTable .additional-reason-cell > .linked-expense-line { display:flex; align-items:center; min-height:2.75rem; margin-bottom:.35rem; }
 .personal-per-diem-rules-modal .modal-content { overflow:hidden; border:1px solid #cbd8eb; border-radius:15px; box-shadow:0 20px 55px rgba(15,35,70,.2); }
 .personal-per-diem-rules-modal .modal-header { padding:16px 20px; background:#f4f7fb; border-bottom:1px solid #d7e2f0; }
@@ -843,9 +852,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const table = document.getElementById('personalPerDiemTable');
     const alignDisplayedExpenses = () => {
-        for (const row of table.tBodies[0].rows) {
-            const amounts = [...row.querySelectorAll('.additional-expense-cell > .expense-display-line')];
-            const reasons = [...row.querySelectorAll('.additional-reason-cell > .expense-display-line')];
+        for (const row of table.tBodies[0].rows) for (const [amountClass, reasonClass] of [['additional-expense-cell', 'additional-reason-cell'], ['honorarios-cell', 'honorarios-reason-cell']]) {
+            const amounts = [...row.querySelectorAll(`.${amountClass} > .expense-display-line`)];
+            const reasons = [...row.querySelectorAll(`.${reasonClass} > .expense-display-line`)];
             for (const line of [...amounts, ...reasons]) line.style.minHeight = '';
             amounts.forEach((amount, index) => {
                 const reason = reasons[index];
@@ -856,15 +865,34 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         }
     };
+    const alignEditableExpensePairs = () => {
+        for (const row of table.tBodies[0].rows) {
+            for (const [amountSelector, reasonSelector] of [
+                ['.additional-expense-list > .expense-edit-line, .bulk-expense-amounts > .expense-edit-line', '.additional-reason-list > .expense-edit-line, .bulk-expense-reasons > .expense-edit-line'],
+                ['.honorario-amount-list > .expense-edit-line, .bulk-honorario-amounts > .expense-edit-line', '.honorario-reason-list > .expense-edit-line, .bulk-honorario-reasons > .expense-edit-line']
+            ]) {
+                const amounts = [...row.querySelectorAll(amountSelector)];
+                const reasons = [...row.querySelectorAll(reasonSelector)];
+                amounts.forEach((amount, index) => {
+                    const reason = reasons[index];
+                    if (!reason) return;
+                    const height = Math.max(amount.offsetHeight, reason.offsetHeight, 44);
+                    amount.style.minHeight = `${height}px`;
+                    reason.style.minHeight = `${height}px`;
+                });
+            }
+        }
+    };
     requestAnimationFrame(alignDisplayedExpenses);
+    requestAnimationFrame(alignEditableExpensePairs);
     window.addEventListener('resize', () => requestAnimationFrame(alignDisplayedExpenses));
     const colorExpensePairs = (amountCell, reasonCell) => {
         const amounts = [
-            ...amountCell.querySelectorAll('.additional-expense-list > .expense-edit-line, .bulk-expense-amounts > .expense-edit-line'),
+            ...amountCell.querySelectorAll('.additional-expense-list > .expense-edit-line, .bulk-expense-amounts > .expense-edit-line, .honorario-amount-list > .expense-edit-line, .bulk-honorario-amounts > .expense-edit-line'),
             ...amountCell.querySelectorAll(':scope > .bulk-linked-expense')
         ];
         const reasons = [
-            ...reasonCell.querySelectorAll('.additional-reason-list > .expense-edit-line, .bulk-expense-reasons > .expense-edit-line'),
+            ...reasonCell.querySelectorAll('.additional-reason-list > .expense-edit-line, .bulk-expense-reasons > .expense-edit-line, .honorario-reason-list > .expense-edit-line, .bulk-honorario-reasons > .expense-edit-line'),
             ...reasonCell.querySelectorAll(':scope > .linked-expense-line')
         ];
         amounts.forEach((amount, index) => {
@@ -929,15 +957,20 @@ document.addEventListener('DOMContentLoaded', () => {
         if (commonHonorarios.value === '' || !commonHonorarios.validity.valid) return;
         for (const edit of bulkRows.values()) {
             if (edit.honorariosCell.querySelector('.bulk-honorarios-enabled').checked) {
-                edit.honorariosCell.querySelector('.bulk-honorarios').value = commonHonorarios.value;
+                edit.honorariosCell.querySelector('.bulk-honorario-amounts').innerHTML = '';
+                edit.honorariosReasonCell.querySelector('.bulk-honorario-reasons').innerHTML = '';
+                addBulkHonorario(edit, commonHonorarios.value, '');
             }
         }
     });
     table.addEventListener('change', event => {
         if (!event.target.matches('.bulk-honorarios-enabled')) return;
-        const input = event.target.closest('.honorarios-cell').querySelector('.bulk-honorarios');
-        input.disabled = !event.target.checked;
-        input.value = event.target.checked ? (commonHonorarios.value !== '' && commonHonorarios.validity.valid ? commonHonorarios.value : (bulkRows.get(event.target.closest('tr').querySelector('.edit-personal-per-diem').dataset.markDate)?.initial.honorarios || '')) : '';
+        const edit = bulkRows.get(event.target.closest('tr').querySelector('.edit-personal-per-diem').dataset.markDate);
+        if (!edit) return;
+        edit.honorariosCell.querySelector('.bulk-honorario-amounts').innerHTML = '';
+        edit.honorariosReasonCell.querySelector('.bulk-honorario-reasons').innerHTML = '';
+        const items = event.target.checked ? (commonHonorarios.value !== '' && commonHonorarios.validity.valid ? [{amount:commonHonorarios.value,reason:''}] : edit.initial.honorarioItems) : [];
+        items.forEach(item => addBulkHonorario(edit, item.amount, item.reason));
         updateHonorariosCount();
     });
     const addBulkExpense = (edit, amount = '', reason = '') => {
@@ -956,10 +989,28 @@ document.addEventListener('DOMContentLoaded', () => {
         reasons.append(reasonLine);
         colorExpensePairs(edit.additionalCell, edit.reasonCell);
     };
+    const addBulkHonorario = (edit, amount = '', reason = '') => {
+        const amounts = edit.honorariosCell.querySelector('.bulk-honorario-amounts');
+        const reasons = edit.honorariosReasonCell.querySelector('.bulk-honorario-reasons');
+        if (amounts.children.length >= 30) return;
+        const amountLine = document.createElement('div');
+        amountLine.className = 'expense-edit-line expense-manual-amount d-flex align-items-center gap-1';
+        amountLine.innerHTML = '<input class="form-control form-control-sm bulk-honorario-amount" type="number" min="0" max="999999.99" step="0.01" inputmode="decimal" aria-label="Importe de honorarios"><button class="btn btn-sm btn-outline-danger bulk-remove-honorario" type="button" aria-label="Quitar honorario"><i class="fa-solid fa-trash" aria-hidden="true"></i></button><svg class="expense-pair-arrow" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"><path class="expense-pair-arrow-line" d="M2 10 C30 8 48 12 96 10"/><path class="expense-pair-arrow-tip" d="M84 3 L97 10 L84 17"/></svg>';
+        amountLine.querySelector('input').value = amount;
+        const reasonLine = document.createElement('div');
+        reasonLine.className = 'expense-edit-line';
+        reasonLine.innerHTML = '<textarea class="form-control form-control-sm bulk-honorario-reason" rows="1" maxlength="1000" aria-label="Motivo de honorarios"></textarea>';
+        reasonLine.querySelector('textarea').value = reason;
+        amounts.append(amountLine);
+        reasons.append(reasonLine);
+        colorExpensePairs(edit.honorariosCell, edit.honorariosReasonCell);
+        requestAnimationFrame(alignEditableExpensePairs);
+    };
     const closeBulk = () => {
         for (const edit of bulkRows.values()) {
             for (const [cell, html] of edit.original) cell.innerHTML = html;
             edit.observationsCell.style.whiteSpace = 'pre-line';
+            edit.honorariosReasonCell.style.whiteSpace = 'pre-line';
             edit.reasonCell.style.whiteSpace = 'pre-line';
             edit.row.classList.remove('per-diem-bulk-editing');
         }
@@ -1003,9 +1054,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const additionalCell = row.querySelector('.additional-expense-cell');
             const reasonCell = row.querySelector('.additional-reason-cell');
             const honorariosCell = row.querySelector('.honorarios-cell');
-            const original = [amountCell, observationsCell, additionalCell, reasonCell, honorariosCell].map(cell => [cell, cell.innerHTML]);
-            const edit = {row, amountCell, observationsCell, additionalCell, reasonCell, honorariosCell, original, date:button.dataset.markDate,
-                initial:{amount:button.dataset.override, honorarios:button.dataset.honorarios, observations:button.dataset.observations, expenses:JSON.parse(button.dataset.expenses || '[]')}};
+            const honorariosReasonCell = row.querySelector('.honorarios-reason-cell');
+            const original = [amountCell, observationsCell, additionalCell, reasonCell, honorariosCell, honorariosReasonCell].map(cell => [cell, cell.innerHTML]);
+            const edit = {row, amountCell, observationsCell, additionalCell, reasonCell, honorariosCell, honorariosReasonCell, original, date:button.dataset.markDate,
+                initial:{amount:button.dataset.override, honorarios:button.dataset.honorarios, honorarioItems:JSON.parse(row.dataset.honorarioItems || '[]'), observations:button.dataset.observations, expenses:JSON.parse(button.dataset.expenses || '[]')}};
             row.classList.add('per-diem-bulk-editing');
             amountCell.innerHTML = '<input class="form-control form-control-sm bulk-per-diem-amount" type="number" min="0" max="999999.99" step="0.01" inputmode="decimal" aria-label="Viáticos en soles">';
             amountCell.querySelector('input').value = button.dataset.override !== '' ? button.dataset.override : button.dataset.automatic;
@@ -1015,8 +1067,10 @@ document.addEventListener('DOMContentLoaded', () => {
             additionalCell.innerHTML = '<div class="bulk-expense-amounts"></div><button class="btn btn-sm btn-outline-primary bulk-add-expense mt-1" type="button"><i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Agregar gasto</button>';
             reasonCell.style.whiteSpace = 'normal';
             reasonCell.innerHTML = '<div class="bulk-expense-reasons"></div>';
-            honorariosCell.innerHTML = '<label class="bulk-honorarios-toggle"><input class="form-check-input bulk-honorarios-enabled" type="checkbox" checked> Aplicar</label><input class="form-control form-control-sm bulk-honorarios" type="number" min="0" max="999999.99" step="0.01" inputmode="decimal" aria-label="Honorarios en soles">';
-            honorariosCell.querySelector('.bulk-honorarios').value = button.dataset.honorarios;
+            honorariosCell.innerHTML = '<label class="bulk-honorarios-toggle"><input class="form-check-input bulk-honorarios-enabled" type="checkbox" checked> Aplicar</label><div class="bulk-honorario-amounts"></div><button class="btn btn-sm btn-outline-primary bulk-add-honorario mt-1" type="button"><i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Agregar Hon.</button>';
+            honorariosReasonCell.style.whiteSpace = 'normal';
+            honorariosReasonCell.innerHTML = '<div class="bulk-honorario-reasons"></div>';
+            edit.initial.honorarioItems.forEach(item => addBulkHonorario(edit, item.amount, item.reason));
             for (const expense of edit.initial.expenses) addBulkExpense(edit, expense.amount, expense.reason);
             for (const linked of JSON.parse(button.dataset.linkedExpenses || '[]')) {
                 addLinkedExpense(additionalCell, reasonCell, linked);
@@ -1052,6 +1106,19 @@ document.addEventListener('DOMContentLoaded', () => {
         closeBulk();
     });
     table.addEventListener('click', event => {
+        const addHonorario = event.target.closest('.bulk-add-honorario');
+        if (addHonorario) { const edit = bulkRows.get(addHonorario.closest('tr').querySelector('.edit-personal-per-diem').dataset.markDate); if (edit) addBulkHonorario(edit); return; }
+        const removeHonorario = event.target.closest('.bulk-remove-honorario');
+        if (removeHonorario) {
+            const edit = bulkRows.get(removeHonorario.closest('tr').querySelector('.edit-personal-per-diem').dataset.markDate);
+            if (!edit) return;
+            const line = removeHonorario.closest('.expense-edit-line');
+            const index = [...edit.honorariosCell.querySelector('.bulk-honorario-amounts').children].indexOf(line);
+            line.remove();
+            edit.honorariosReasonCell.querySelector('.bulk-honorario-reasons').children[index]?.remove();
+            colorExpensePairs(edit.honorariosCell, edit.honorariosReasonCell);
+            return;
+        }
         const add = event.target.closest('.bulk-add-expense');
         if (add) { const edit = bulkRows.get(add.closest('tr').querySelector('.edit-personal-per-diem').dataset.markDate); if (edit) addBulkExpense(edit); return; }
         const remove = event.target.closest('.bulk-remove-expense');
@@ -1070,8 +1137,15 @@ document.addEventListener('DOMContentLoaded', () => {
         for (const edit of bulkRows.values()) {
             const amountInput = edit.amountCell.querySelector('input');
             if (!amountInput.reportValidity()) return;
-            const honorariosInput = edit.honorariosCell.querySelector('.bulk-honorarios');
-            if (!honorariosInput.reportValidity()) return;
+            const honorarioAmounts = [...edit.honorariosCell.querySelectorAll('.bulk-honorario-amount')];
+            const honorarioReasons = [...edit.honorariosReasonCell.querySelectorAll('.bulk-honorario-reason')];
+            const honorarioItems = [];
+            for (let i = 0; i < honorarioAmounts.length; i++) {
+                if (!honorarioAmounts[i].reportValidity()) return;
+                honorarioReasons[i].setCustomValidity(honorarioAmounts[i].value === '' && honorarioReasons[i].value.trim() ? 'Ingrese el importe o quite este honorario.' : '');
+                if (!honorarioReasons[i].reportValidity()) return;
+                if (honorarioAmounts[i].value !== '') honorarioItems.push({amount:honorarioAmounts[i].value.trim(), reason:honorarioReasons[i].value.trim()});
+            }
             const amounts = [...edit.additionalCell.querySelectorAll('.bulk-expense-amount')];
             const reasons = [...edit.reasonCell.querySelectorAll('.bulk-expense-reason')];
             const expenses = [];
@@ -1085,9 +1159,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const amount = amountInput.value.trim();
             const linkedExpenses = changedLinkedReasons(edit.reasonCell);
             const initialAmount = edit.initial.amount !== '' ? edit.initial.amount : edit.row.querySelector('.edit-personal-per-diem').dataset.automatic;
-            const otherFieldsChanged = amount !== initialAmount || honorariosInput.value.trim() !== edit.initial.honorarios || observations !== edit.initial.observations.trim() || JSON.stringify(expenses) !== JSON.stringify(edit.initial.expenses);
+            const otherFieldsChanged = amount !== initialAmount || JSON.stringify(honorarioItems) !== JSON.stringify(edit.initial.honorarioItems) || observations !== edit.initial.observations.trim() || JSON.stringify(expenses) !== JSON.stringify(edit.initial.expenses);
             if (otherFieldsChanged || linkedExpenses.length) {
-                changes.push({mark_date:edit.date, amount_override:amount, honorarios:honorariosInput.value.trim(), observations, additional_expenses:expenses, linked_expenses:linkedExpenses, reason_only:!otherFieldsChanged});
+                changes.push({mark_date:edit.date, amount_override:amount, honorarios:edit.initial.honorarios, honorario_items:honorarioItems, observations, additional_expenses:expenses, linked_expenses:linkedExpenses, reason_only:!otherFieldsChanged});
             }
         }
         if (!changes.length) { bulkCancel.click(); return; }
@@ -1132,19 +1206,39 @@ document.addEventListener('DOMContentLoaded', () => {
         reasonList.append(reasonLine);
         colorExpensePairs(activeEdit.additionalCell, activeEdit.reasonCell);
     }
+    function addHonorarioLine(amount = '', reason = '') {
+        if (!activeEdit) return;
+        const amountList = activeEdit.honorariosCell.querySelector('.honorario-amount-list');
+        const reasonList = activeEdit.honorariosReasonCell.querySelector('.honorario-reason-list');
+        if (amountList.children.length >= 30) return;
+        const amountLine = document.createElement('div');
+        amountLine.className = 'expense-edit-line expense-manual-amount d-flex align-items-center gap-1';
+        amountLine.innerHTML = '<input class="form-control form-control-sm honorario-amount-input" type="number" min="0" max="999999.99" step="0.01" inputmode="decimal" aria-label="Importe de honorarios"><button class="btn btn-sm btn-outline-danger remove-honorario" type="button" title="Quitar honorario" aria-label="Quitar honorario"><i class="fa-solid fa-trash" aria-hidden="true"></i></button><svg class="expense-pair-arrow" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"><path class="expense-pair-arrow-line" d="M2 10 C30 8 48 12 96 10"/><path class="expense-pair-arrow-tip" d="M84 3 L97 10 L84 17"/></svg>';
+        amountLine.querySelector('input').value = amount;
+        const reasonLine = document.createElement('div');
+        reasonLine.className = 'expense-edit-line';
+        reasonLine.innerHTML = '<textarea class="form-control form-control-sm honorario-reason-input" rows="1" maxlength="1000" aria-label="Motivo de honorarios"></textarea>';
+        reasonLine.querySelector('textarea').value = reason;
+        amountList.append(amountLine);
+        reasonList.append(reasonLine);
+        colorExpensePairs(activeEdit.honorariosCell, activeEdit.honorariosReasonCell);
+        requestAnimationFrame(alignEditableExpensePairs);
+    }
     function cancelEdit() {
         if (!activeEdit) return;
-        const {row, amountCell, observationsCell, additionalCell, reasonCell, honorariosCell, totalCell, depositCell, actionsCell, original} = activeEdit;
+        const {row, amountCell, observationsCell, additionalCell, reasonCell, honorariosCell, honorariosReasonCell, totalCell, depositCell, actionsCell, original} = activeEdit;
         amountCell.innerHTML = original.amount;
         observationsCell.innerHTML = original.observations;
         additionalCell.innerHTML = original.additional;
         reasonCell.innerHTML = original.reason;
         honorariosCell.innerHTML = original.honorarios;
+        honorariosReasonCell.innerHTML = original.honorariosReason;
         totalCell.innerHTML = original.total;
         depositCell.innerHTML = original.deposit;
         actionsCell.innerHTML = original.actions;
         observationsCell.style.whiteSpace = 'pre-line';
         reasonCell.style.whiteSpace = 'pre-line';
+        honorariosReasonCell.style.whiteSpace = 'pre-line';
         row.classList.remove('per-diem-editing');
         activeEdit = null;
         requestAnimationFrame(alignDisplayedExpenses);
@@ -1153,6 +1247,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const button = event.target.closest('button');
         if (!button || !table.contains(button)) return;
         if (button.classList.contains('add-additional-expense')) { addExpenseLine(); return; }
+        if (button.classList.contains('add-honorario')) { addHonorarioLine(); return; }
+        if (button.classList.contains('remove-honorario') && activeEdit) {
+            const index = [...activeEdit.honorariosCell.querySelector('.honorario-amount-list').children].indexOf(button.closest('.expense-edit-line'));
+            button.closest('.expense-edit-line').remove();
+            activeEdit.honorariosReasonCell.querySelector('.honorario-reason-list').children[index]?.remove();
+            colorExpensePairs(activeEdit.honorariosCell, activeEdit.honorariosReasonCell);
+            return;
+        }
         if (button.classList.contains('remove-additional-expense') && activeEdit) {
             const index = [...activeEdit.additionalCell.querySelector('.additional-expense-list').children].indexOf(button.closest('.expense-edit-line'));
             button.closest('.expense-edit-line').remove();
@@ -1177,15 +1279,17 @@ document.addEventListener('DOMContentLoaded', () => {
             const additionalCell = row.querySelector('.additional-expense-cell');
             const reasonCell = row.querySelector('.additional-reason-cell');
             const honorariosCell = row.querySelector('.honorarios-cell');
+            const honorariosReasonCell = row.querySelector('.honorarios-reason-cell');
             const totalCell = row.querySelector('.total-expense-cell');
             const depositCell = row.querySelector('.deposit-amount-cell');
             const actionsCell = row.querySelector('.per-diem-actions-cell');
-            const original = {amount: amountCell.innerHTML, observations: observationsCell.innerHTML, additional: additionalCell.innerHTML, reason: reasonCell.innerHTML, honorarios: honorariosCell.innerHTML, total: totalCell.innerHTML, deposit: depositCell.innerHTML, actions: actionsCell.innerHTML};
+            const original = {amount: amountCell.innerHTML, observations: observationsCell.innerHTML, additional: additionalCell.innerHTML, reason: reasonCell.innerHTML, honorarios: honorariosCell.innerHTML, honorariosReason: honorariosReasonCell.innerHTML, total: totalCell.innerHTML, deposit: depositCell.innerHTML, actions: actionsCell.innerHTML};
             const markDate = button.dataset.markDate;
             const automatic = button.dataset.automatic;
             const override = button.dataset.override;
             const observations = button.dataset.observations;
             const expenses = JSON.parse(button.dataset.expenses || '[]');
+            const honorarioItems = JSON.parse(row.dataset.honorarioItems || '[]');
             row.classList.add('per-diem-editing');
             amountCell.innerHTML = '<input class="form-control form-control-sm per-diem-input" type="number" min="0" max="999999.99" step="0.01" inputmode="decimal" aria-label="Viáticos en soles">';
             const amountInput = amountCell.querySelector('input');
@@ -1196,26 +1300,35 @@ document.addEventListener('DOMContentLoaded', () => {
             additionalCell.innerHTML = '<div class="additional-expense-list"></div><button class="btn btn-sm btn-outline-primary add-additional-expense mt-1" type="button"><i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Agregar gasto</button>';
             reasonCell.style.whiteSpace = 'normal';
             reasonCell.innerHTML = '<div class="additional-reason-list"></div>';
-            honorariosCell.innerHTML = '<input class="form-control form-control-sm honorarios-input" type="number" min="0" max="999999.99" step="0.01" inputmode="decimal" aria-label="Honorarios en soles">';
-            honorariosCell.querySelector('input').value = button.dataset.honorarios;
+            honorariosCell.innerHTML = '<div class="honorario-amount-list"></div><button class="btn btn-sm btn-outline-primary add-honorario mt-1" type="button"><i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Agregar Hon.</button>';
+            honorariosReasonCell.style.whiteSpace = 'normal';
+            honorariosReasonCell.innerHTML = '<div class="honorario-reason-list"></div>';
             depositCell.innerHTML = '<label class="small mb-0">Adicional (S/)<input class="form-control form-control-sm deposit-adjustment-input mt-1" type="number" min="0" max="999999999.99" step="0.01" inputmode="decimal" required aria-label="Importe adicional a los depósitos en soles"></label><small class="d-block text-muted">Depósitos: S/ ' + Number(row.dataset.depositBase).toFixed(2) + '</small>';
             depositCell.querySelector('input').value = row.dataset.depositAdjustment;
             actionsCell.innerHTML = '<div class="d-flex gap-1"><button class="btn btn-sm btn-primary save-personal-per-diem" type="button" title="Guardar" aria-label="Guardar cambios"><i class="fa-solid fa-check" aria-hidden="true"></i></button><button class="btn btn-sm btn-outline-secondary cancel-personal-per-diem" type="button" title="Cancelar" aria-label="Cancelar edición"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>';
-            activeEdit = {row, amountCell, observationsCell, additionalCell, reasonCell, honorariosCell, totalCell, depositCell, actionsCell, original, markDate};
+            activeEdit = {row, amountCell, observationsCell, additionalCell, reasonCell, honorariosCell, honorariosReasonCell, totalCell, depositCell, actionsCell, original, markDate};
             expenses.forEach(expense => addExpenseLine(expense.amount, expense.reason));
+            honorarioItems.forEach(item => addHonorarioLine(item.amount, item.reason));
             for (const linked of JSON.parse(button.dataset.linkedExpenses || '[]')) addLinkedExpense(additionalCell, reasonCell, linked);
-            activeEdit.initial = {amount:amountInput.value, honorarios:honorariosCell.querySelector('input').value, observations, expenses:JSON.stringify(expenses)};
+            activeEdit.initial = {amount:amountInput.value, honorarioItems:JSON.stringify(honorarioItems), observations, expenses:JSON.stringify(expenses)};
             requestAnimationFrame(alignDisplayedExpenses);
             amountInput.focus();
             return;
         }
         if (!button.classList.contains('save-personal-per-diem') || !activeEdit) return;
-        const {amountCell, observationsCell, additionalCell, reasonCell, honorariosCell, depositCell, markDate} = activeEdit;
+        const {amountCell, observationsCell, additionalCell, reasonCell, honorariosCell, honorariosReasonCell, depositCell, markDate} = activeEdit;
         const amountInput = amountCell.querySelector('input');
         const observationsInput = observationsCell.querySelector('.per-diem-observations-input');
         if (!amountInput.reportValidity()) return;
-        const honorariosInput = honorariosCell.querySelector('input');
-        if (!honorariosInput.reportValidity()) return;
+        const honorarioInputs = [...honorariosCell.querySelectorAll('.honorario-amount-input')];
+        const honorarioReasons = [...honorariosReasonCell.querySelectorAll('.honorario-reason-input')];
+        const honorarioItems = [];
+        for (let i = 0; i < honorarioInputs.length; i++) {
+            if (!honorarioInputs[i].reportValidity()) return;
+            honorarioReasons[i].setCustomValidity(honorarioInputs[i].value === '' && honorarioReasons[i].value.trim() ? 'Ingrese el importe o quite este honorario.' : '');
+            if (!honorarioReasons[i].reportValidity()) return;
+            if (honorarioInputs[i].value !== '') honorarioItems.push({amount:honorarioInputs[i].value.trim(), reason:honorarioReasons[i].value.trim()});
+        }
         const additionalInputs = [...additionalCell.querySelectorAll('.additional-expense-input')];
         const reasonInputs = [...reasonCell.querySelectorAll('.additional-reason-input')];
         const expenses = [];
@@ -1232,13 +1345,13 @@ document.addEventListener('DOMContentLoaded', () => {
         data.set('worker_id', <?= (int) $workerId ?>);
         data.set('mark_date', markDate);
         data.set('amount_override', amountInput.value);
-        data.set('honorarios', honorariosInput.value.trim());
+        data.set('honorario_items', JSON.stringify(honorarioItems));
         const linkedExpenses = changedLinkedReasons(reasonCell);
         const depositAdjustmentInput = depositCell.querySelector('.deposit-adjustment-input');
         if (!depositAdjustmentInput.reportValidity()) return;
         const depositChanged = Number(depositAdjustmentInput.value).toFixed(2) !== Number(activeEdit.row.dataset.depositAdjustment).toFixed(2);
         const initial = activeEdit.initial;
-        const otherFieldsChanged = amountInput.value !== initial.amount || honorariosInput.value.trim() !== initial.honorarios || observationsInput.value.trim() !== initial.observations.trim() || JSON.stringify(expenses) !== initial.expenses;
+        const otherFieldsChanged = amountInput.value !== initial.amount || JSON.stringify(honorarioItems) !== initial.honorarioItems || observationsInput.value.trim() !== initial.observations.trim() || JSON.stringify(expenses) !== initial.expenses;
         if (!otherFieldsChanged && !linkedExpenses.length && !depositChanged) { cancelEdit(); return; }
         data.set('additional_expenses', JSON.stringify(expenses));
         data.set('linked_expenses', JSON.stringify(linkedExpenses));

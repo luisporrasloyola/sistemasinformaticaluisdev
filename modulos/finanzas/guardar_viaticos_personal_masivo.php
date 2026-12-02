@@ -28,6 +28,22 @@ foreach ($rows as $row) {
     $date = (string) ($row['mark_date'] ?? '');
     $amount = trim((string) ($row['amount_override'] ?? ''));
     $honorarios = trim((string) ($row['honorarios'] ?? ''));
+    $honorarioItems = $row['honorario_items'] ?? null;
+    if ($honorarioItems !== null) {
+        if (!is_array($honorarioItems) || !array_is_list($honorarioItems) || count($honorarioItems) > 30) {
+            json_response(['ok' => false, 'message' => 'La lista de honorarios no es válida.'], 422);
+        }
+        $honorarioCents = 0;
+        foreach ($honorarioItems as $item) {
+            if (!is_array($item) || !is_scalar($item['amount'] ?? null) || !is_string($item['reason'] ?? null)
+                || !preg_match('/^\d{1,6}(?:\.\d{1,2})?$/D', trim((string) $item['amount']))
+                || (float) $item['amount'] > 999999.99 || mb_strlen(trim($item['reason'])) > 1000) {
+                json_response(['ok' => false, 'message' => 'Revise los importes y motivos de honorarios.'], 422);
+            }
+            $honorarioCents += (int) round((float) $item['amount'] * 100);
+        }
+        if ($honorarioCents > 99999999) json_response(['ok' => false, 'message' => 'El total de honorarios excede el máximo permitido.'], 422);
+    }
     $observations = trim((string) ($row['observations'] ?? ''));
     $expenses = $row['additional_expenses'] ?? null;
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)
@@ -93,15 +109,27 @@ try {
         ON DUPLICATE KEY UPDATE amount_override = VALUES(amount_override), honorarios = VALUES(honorarios), additional_expense = NULL, additional_reason = NULL, observations = VALUES(observations), updated_by_user_id = VALUES(updated_by_user_id)');
     $delete = db()->prepare('DELETE FROM finance_personal_additional_expenses WHERE worker_id = ? AND mark_date = ?');
     $insert = db()->prepare('INSERT INTO finance_personal_additional_expenses (worker_id, mark_date, sort_order, amount, reason) VALUES (?, ?, ?, ?, ?)');
+    $deleteHonorarios = db()->prepare('DELETE FROM finance_personal_honorarios_detalle WHERE worker_id = ? AND mark_date = ?');
+    $insertHonorarios = db()->prepare('INSERT INTO finance_personal_honorarios_detalle (worker_id, mark_date, sort_order, amount, reason) VALUES (?, ?, ?, ?, ?)');
     foreach ($rows as $row) {
         $date = (string) $row['mark_date'];
         $amount = trim((string) $row['amount_override']);
         $honorarios = trim((string) $row['honorarios']);
+        if (isset($row['honorario_items'])) {
+            $honorarioCents = array_reduce($row['honorario_items'], static fn(int $sum, array $item): int => $sum + (int) round((float) $item['amount'] * 100), 0);
+            $honorarios = $row['honorario_items'] ? number_format($honorarioCents / 100, 2, '.', '') : '';
+        }
         if (($row['reason_only'] ?? false) !== true) {
             $save->execute([$workerId, $date, $amount === '' ? null : number_format((float) $amount, 2, '.', ''), $honorarios === '' ? null : number_format((float) $honorarios, 2, '.', ''), trim((string) $row['observations']), (int) (current_user()['id'] ?? 0) ?: null]);
             $delete->execute([$workerId, $date]);
             foreach ($row['additional_expenses'] as $index => $expense) {
                 $insert->execute([$workerId, $date, $index, number_format((float) $expense['amount'], 2, '.', ''), trim($expense['reason'])]);
+            }
+            if (isset($row['honorario_items'])) {
+                $deleteHonorarios->execute([$workerId, $date]);
+                foreach ($row['honorario_items'] as $index => $item) {
+                    $insertHonorarios->execute([$workerId, $date, $index, number_format((float) $item['amount'], 2, '.', ''), trim($item['reason'])]);
+                }
             }
         }
         personal_expense_save_linked_reasons(db(), (int) $workerId, $date, $linkedReasonsByDate[$date], $workers);
