@@ -96,13 +96,15 @@ function personal_balance_ledger(int $workerId, array $visibleDates, array $requ
 
     $overrides = [];
     $manualInitialDays = [];
-    $stmt = db()->prepare("SELECT mark_date, amount_override, honorarios FROM finance_personal_per_diem_edits WHERE worker_id = ? AND ($dateFilter)");
+    $stmt = db()->prepare("SELECT mark_date, amount_override, honorarios, deposit_adjustment FROM finance_personal_per_diem_edits WHERE worker_id = ? AND ($dateFilter)");
     $stmt->execute(array_merge([$workerId], $rangeParams));
     $honorarios = [];
+    $depositAdjustments = [];
     foreach ($stmt as $row) {
         if (personal_expense_is_initial_day((string) $row['mark_date'])) $manualInitialDays[(string) $row['mark_date']] = true;
         if ($row['amount_override'] !== null) $overrides[(string) $row['mark_date']] = (int) round((float) $row['amount_override'] * 100);
         if ($row['honorarios'] !== null) $honorarios[(string) $row['mark_date']] = (int) round((float) $row['honorarios'] * 100);
+        if ((float) $row['deposit_adjustment'] > 0) $depositAdjustments[(string) $row['mark_date']] = (int) round((float) $row['deposit_adjustment'] * 100);
     }
 
     $additional = [];
@@ -153,7 +155,7 @@ function personal_balance_ledger(int $workerId, array $visibleDates, array $requ
 
     $visible = array_fill_keys($visibleDates, true);
     $datesByMonth = [];
-    foreach (array_keys($markedDays + $deposits + $outgoing + $hourPurchases + $manualInitialDays) as $date) {
+    foreach (array_keys($markedDays + $deposits + $depositAdjustments + $outgoing + $hourPurchases + $manualInitialDays) as $date) {
         $datesByMonth[substr($date, 0, 7)][$date] = true;
     }
     $remainingByDate = [];
@@ -171,6 +173,7 @@ function personal_balance_ledger(int $workerId, array $visibleDates, array $requ
         ksort($dates);
         foreach ($dates as $date => $_) {
             $balance += $deposits[$date] ?? 0;
+            $balance += $depositAdjustments[$date] ?? 0;
             if (array_key_exists($date, $markedDays) || isset($deposits[$date]) || isset($outgoing[$date]) || isset($hourPurchases[$date]) || isset($manualInitialDays[$date])) {
                 $perDiem = $overrides[$date] ?? (personal_per_diem($markedDays[$date] ?? '', $date) ?? 0) * 100;
                 $balance -= $perDiem + ($additional[$date] ?? 0) + ($outgoing[$date] ?? 0) + ($hourPurchases[$date] ?? 0) + ($honorarios[$date] ?? 0);
@@ -222,6 +225,10 @@ if ($workerId > 0) {
     $workerOutgoingDeposits = [];
     $workerHourPurchases = [];
     $depositDates = [];
+    $adjustmentDates = [];
+    $adjustmentDatesStmt = db()->prepare('SELECT mark_date FROM finance_personal_per_diem_edits WHERE worker_id = ? AND deposit_adjustment > 0 AND mark_date BETWEEN ? AND ?');
+    $adjustmentDatesStmt->execute([$workerId, $period['start'], $period['end']]);
+    foreach ($adjustmentDatesStmt->fetchAll(PDO::FETCH_COLUMN) as $date) $adjustmentDates[(string) $date] = true;
     $initialDays = personal_expense_initial_days($period['start'], $period['end']);
     $allDepositWorkers = personal_deposit_workers();
     $resolvedCreditors = [];
@@ -268,7 +275,7 @@ if ($workerId > 0) {
     if ($isDateRange) {
         $datesStmt = db()->prepare('SELECT DISTINCT mark_date FROM attendance_marks WHERE worker_id = ? AND mark_date BETWEEN ? AND ?');
         $datesStmt->execute([$workerId, $period['start'], $period['end']]);
-        $allDates = $depositDates;
+        $allDates = $depositDates + $adjustmentDates;
         foreach ($initialDays as $date) $allDates[$date] = true;
         foreach ($datesStmt->fetchAll(PDO::FETCH_COLUMN) as $date) $allDates[(string) $date] = true;
         $pageDates = array_keys($allDates);
@@ -299,10 +306,10 @@ if ($workerId > 0) {
     $outgoingExpensesByDate = [];
     $depositsByDate = [];
     $depositPhotosByDate = [];
-    if ($markedDays || $depositDates || $initialDays) {
-        $selectedDates = $isDateRange ? $pageDates : array_keys($markedDays + $depositDates + array_fill_keys($initialDays, true));
+    if ($markedDays || $depositDates || $adjustmentDates || $initialDays) {
+        $selectedDates = $isDateRange ? $pageDates : array_keys($markedDays + $depositDates + $adjustmentDates + array_fill_keys($initialDays, true));
         $placeholders = implode(',', array_fill(0, count($selectedDates), '?'));
-        $editsStmt = db()->prepare("SELECT e.mark_date, e.amount_override, e.honorarios, e.observations, e.updated_by_user_id,
+        $editsStmt = db()->prepare("SELECT e.mark_date, e.amount_override, e.honorarios, e.deposit_adjustment, e.observations, e.updated_by_user_id,
             COALESCE(u.name, '') AS registered_by, COALESCE(u.role, '') AS registered_by_role
             FROM finance_personal_per_diem_edits e
             LEFT JOIN users u ON u.id = e.updated_by_user_id
@@ -319,6 +326,9 @@ if ($workerId > 0) {
             if (!array_key_exists($date, $displayDays)) $displayDays[$date] = null;
         }
     }
+    foreach ($adjustmentDates as $date => $_) {
+        if (!$isDateRange || in_array($date, $pageDates, true)) $displayDays[$date] = $displayDays[$date] ?? null;
+    }
     foreach ($workerDeposits as $date => $deposits) {
         if ($isDateRange && !in_array($date, $pageDates, true)) continue;
         if (!isset($displayDays[$date])) $displayDays[$date] = null;
@@ -330,6 +340,12 @@ if ($workerId > 0) {
                     'isPdf' => strtolower(pathinfo((string) $deposit['image_original_name'], PATHINFO_EXTENSION)) === 'pdf',
                 ];
             }
+        }
+    }
+    foreach ($savedEdits as $date => $edit) {
+        if (isset($displayDays[$date]) || array_key_exists($date, $displayDays)) {
+            $adjustmentCents = (int) round((float) ($edit['deposit_adjustment'] ?? 0) * 100);
+            if ($adjustmentCents > 0) $depositsByDate[$date] = ($depositsByDate[$date] ?? 0) + $adjustmentCents;
         }
     }
     foreach ($workerOutgoingDeposits as $date => $deposits) {
@@ -400,6 +416,9 @@ if ($workerId > 0) {
         foreach ($workerDeposits as $deposits) {
             foreach ($deposits as $deposit) $periodDepositTotalCents += (int) round((float) $deposit['amount'] * 100);
         }
+        $adjustmentTotalStmt = db()->prepare('SELECT COALESCE(SUM(deposit_adjustment), 0) FROM finance_personal_per_diem_edits WHERE worker_id = ? AND mark_date BETWEEN ? AND ?');
+        $adjustmentTotalStmt->execute([$workerId, $period['start'], $period['end']]);
+        $periodDepositTotalCents += (int) round((float) $adjustmentTotalStmt->fetchColumn() * 100);
     }
     $balanceLedger = personal_balance_ledger($workerId, array_keys($displayDays),
         $period['mode'] === 'mes' ? [$period['month']] : []);
@@ -539,7 +558,7 @@ require __DIR__ . '/../../includes/header.php';
             <thead class="table-light"><tr><th>Fecha</th><th>Ubicación</th><th>Proyecto</th><th>Viáticos</th><th>Observaciones</th><th>Gastos adicionales</th><th>Motivo</th><th>Honorarios</th><th>Total</th><th>Depósitos</th><th>Saldo restante</th><th>Registrado por</th><th>Acción</th></tr></thead>
             <tbody>
                 <?php foreach ($displayDays as $date => $mark): $automaticPerDiem = personal_per_diem((string) ($mark['project_name'] ?? ''), $date); $savedEdit = $savedEdits[$date] ?? null; $perDiem = $savedEdit && $savedEdit['amount_override'] !== null ? (float) $savedEdit['amount_override'] : $automaticPerDiem; $honorarios = $savedEdit && $savedEdit['honorarios'] !== null ? (float) $savedEdit['honorarios'] : null; $manualExpenses = $expensesByDate[$date] ?? []; $expenses = array_merge($manualExpenses, $outgoingExpensesByDate[$date] ?? []); $additionalTotal = array_sum(array_map(static fn($item) => (float) $item['amount'], $expenses)); $observations = (string) ($savedEdit['observations'] ?? ''); $editorId = (int) ($savedEdit['updated_by_user_id'] ?? 0); $canEditExpense = !is_personal_role() || $editorId === 0 || $editorId === (int) (current_user()['id'] ?? 0); $editorName = trim((string) ($savedEdit['registered_by'] ?? '')); $editorRole = (string) ($savedEdit['registered_by_role'] ?? ''); $editLockMessage = $editorRole === 'Administrador' ? 'Este registro fue modificado o registrado por el Administrador: ' . ($editorName !== '' ? $editorName : 'el usuario responsable') . '. Para modificarlo, comuníquese con el Administrador.' : 'Este registro fue modificado o registrado por ' . ($editorName !== '' ? $editorName : 'otro usuario') . '. Solo puede modificar los registros que usted mismo realizó.'; $total = $perDiem !== null || $expenses || $honorarios !== null ? (float) ($perDiem ?? 0) + $additionalTotal + (float) ($honorarios ?? 0) : null; if (!$isDateRange) { $periodPerDiemTotal += (float) ($perDiem ?? 0); $periodHonorariosTotal += (float) ($honorarios ?? 0); $periodExpenseTotal += (float) ($total ?? 0); } ?>
-                <tr>
+                <tr data-deposit-adjustment="<?= e((string) ($savedEdit['deposit_adjustment'] ?? '0.00')) ?>" data-deposit-base="<?= number_format((($depositsByDate[$date] ?? 0) - (int) round((float) ($savedEdit['deposit_adjustment'] ?? 0) * 100)) / 100, 2, '.', '') ?>">
                     <td class="text-nowrap"><?= e(date('d/m/Y', strtotime($date))) ?></td>
                     <td><?= e(($mark['location_name'] ?? null) ?: '—') ?></td>
                     <td><?= e(($mark['project_name'] ?? null) ?: '—') ?></td>
@@ -617,7 +636,7 @@ require __DIR__ . '/../../includes/header.php';
 .personal-expense-pagination { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-top:14px; color:#526b91; font-size:.78rem; }
 .personal-expense-pagination .btn { border-radius:7px; }
 #personalPerDiemTable { width:100%; min-width:1030px; table-layout:fixed; color:#172b4d; }
-#personalPerDiemTable:has(.per-diem-editing) { width:1700px; min-width:1700px; table-layout:fixed; }
+#personalPerDiemTable:has(.per-diem-editing) { width:1750px; min-width:1750px; table-layout:fixed; }
 #personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(1) { width:90px; }
 #personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(2) { width:110px; }
 #personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(3) { width:105px; }
@@ -627,7 +646,7 @@ require __DIR__ . '/../../includes/header.php';
 #personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(7) { width:255px; }
 #personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(8) { width:115px; }
 #personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(9) { width:105px; }
-#personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(10) { width:110px; }
+#personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(10) { width:160px; }
 #personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(11) { width:125px; }
 #personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(12) { width:100px; }
 #personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(13) { width:85px; }
@@ -1115,13 +1134,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     function cancelEdit() {
         if (!activeEdit) return;
-        const {row, amountCell, observationsCell, additionalCell, reasonCell, honorariosCell, totalCell, actionsCell, original} = activeEdit;
+        const {row, amountCell, observationsCell, additionalCell, reasonCell, honorariosCell, totalCell, depositCell, actionsCell, original} = activeEdit;
         amountCell.innerHTML = original.amount;
         observationsCell.innerHTML = original.observations;
         additionalCell.innerHTML = original.additional;
         reasonCell.innerHTML = original.reason;
         honorariosCell.innerHTML = original.honorarios;
         totalCell.innerHTML = original.total;
+        depositCell.innerHTML = original.deposit;
         actionsCell.innerHTML = original.actions;
         observationsCell.style.whiteSpace = 'pre-line';
         reasonCell.style.whiteSpace = 'pre-line';
@@ -1158,8 +1178,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const reasonCell = row.querySelector('.additional-reason-cell');
             const honorariosCell = row.querySelector('.honorarios-cell');
             const totalCell = row.querySelector('.total-expense-cell');
+            const depositCell = row.querySelector('.deposit-amount-cell');
             const actionsCell = row.querySelector('.per-diem-actions-cell');
-            const original = {amount: amountCell.innerHTML, observations: observationsCell.innerHTML, additional: additionalCell.innerHTML, reason: reasonCell.innerHTML, honorarios: honorariosCell.innerHTML, total: totalCell.innerHTML, actions: actionsCell.innerHTML};
+            const original = {amount: amountCell.innerHTML, observations: observationsCell.innerHTML, additional: additionalCell.innerHTML, reason: reasonCell.innerHTML, honorarios: honorariosCell.innerHTML, total: totalCell.innerHTML, deposit: depositCell.innerHTML, actions: actionsCell.innerHTML};
             const markDate = button.dataset.markDate;
             const automatic = button.dataset.automatic;
             const override = button.dataset.override;
@@ -1177,8 +1198,10 @@ document.addEventListener('DOMContentLoaded', () => {
             reasonCell.innerHTML = '<div class="additional-reason-list"></div>';
             honorariosCell.innerHTML = '<input class="form-control form-control-sm honorarios-input" type="number" min="0" max="999999.99" step="0.01" inputmode="decimal" aria-label="Honorarios en soles">';
             honorariosCell.querySelector('input').value = button.dataset.honorarios;
+            depositCell.innerHTML = '<label class="small mb-0">Adicional (S/)<input class="form-control form-control-sm deposit-adjustment-input mt-1" type="number" min="0" max="999999999.99" step="0.01" inputmode="decimal" required aria-label="Importe adicional a los depósitos en soles"></label><small class="d-block text-muted">Depósitos: S/ ' + Number(row.dataset.depositBase).toFixed(2) + '</small>';
+            depositCell.querySelector('input').value = row.dataset.depositAdjustment;
             actionsCell.innerHTML = '<div class="d-flex gap-1"><button class="btn btn-sm btn-primary save-personal-per-diem" type="button" title="Guardar" aria-label="Guardar cambios"><i class="fa-solid fa-check" aria-hidden="true"></i></button><button class="btn btn-sm btn-outline-secondary cancel-personal-per-diem" type="button" title="Cancelar" aria-label="Cancelar edición"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button></div>';
-            activeEdit = {row, amountCell, observationsCell, additionalCell, reasonCell, honorariosCell, totalCell, actionsCell, original, markDate};
+            activeEdit = {row, amountCell, observationsCell, additionalCell, reasonCell, honorariosCell, totalCell, depositCell, actionsCell, original, markDate};
             expenses.forEach(expense => addExpenseLine(expense.amount, expense.reason));
             for (const linked of JSON.parse(button.dataset.linkedExpenses || '[]')) addLinkedExpense(additionalCell, reasonCell, linked);
             activeEdit.initial = {amount:amountInput.value, honorarios:honorariosCell.querySelector('input').value, observations, expenses:JSON.stringify(expenses)};
@@ -1187,7 +1210,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         if (!button.classList.contains('save-personal-per-diem') || !activeEdit) return;
-        const {amountCell, observationsCell, additionalCell, reasonCell, honorariosCell, markDate} = activeEdit;
+        const {amountCell, observationsCell, additionalCell, reasonCell, honorariosCell, depositCell, markDate} = activeEdit;
         const amountInput = amountCell.querySelector('input');
         const observationsInput = observationsCell.querySelector('.per-diem-observations-input');
         if (!amountInput.reportValidity()) return;
@@ -1211,11 +1234,17 @@ document.addEventListener('DOMContentLoaded', () => {
         data.set('amount_override', amountInput.value);
         data.set('honorarios', honorariosInput.value.trim());
         const linkedExpenses = changedLinkedReasons(reasonCell);
+        const depositAdjustmentInput = depositCell.querySelector('.deposit-adjustment-input');
+        if (!depositAdjustmentInput.reportValidity()) return;
+        const depositChanged = Number(depositAdjustmentInput.value).toFixed(2) !== Number(activeEdit.row.dataset.depositAdjustment).toFixed(2);
         const initial = activeEdit.initial;
         const otherFieldsChanged = amountInput.value !== initial.amount || honorariosInput.value.trim() !== initial.honorarios || observationsInput.value.trim() !== initial.observations.trim() || JSON.stringify(expenses) !== initial.expenses;
+        if (!otherFieldsChanged && !linkedExpenses.length && !depositChanged) { cancelEdit(); return; }
         data.set('additional_expenses', JSON.stringify(expenses));
         data.set('linked_expenses', JSON.stringify(linkedExpenses));
-        data.set('reason_only', linkedExpenses.length && !otherFieldsChanged ? '1' : '0');
+        data.set('deposit_adjustment', depositAdjustmentInput.value.trim());
+        data.set('deposit_changed', depositChanged ? '1' : '0');
+        data.set('reason_only', !otherFieldsChanged && (linkedExpenses.length || depositChanged) ? '1' : '0');
         data.set('observations_direct', observationsInput.value.trim());
         button.disabled = true;
         try {

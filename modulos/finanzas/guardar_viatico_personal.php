@@ -22,6 +22,11 @@ $observations = trim((string) ($_POST['observations'] ?? ''));
 $newObservation = trim((string) ($_POST['new_observation'] ?? ''));
 $directObservations = isset($_POST['observations_direct']) ? trim((string) $_POST['observations_direct']) : null;
 $reasonOnly = (string) ($_POST['reason_only'] ?? '') === '1';
+$depositChanged = (string) ($_POST['deposit_changed'] ?? '') === '1';
+$depositAdjustment = trim((string) ($_POST['deposit_adjustment'] ?? '0'));
+if ($depositChanged && (!preg_match('/^\d{1,9}(?:\.\d{1,2})?$/D', $depositAdjustment) || (float) $depositAdjustment > 999999999.99)) {
+    json_response(['ok' => false, 'message' => 'Ingrese un importe adicional válido para depósitos.'], 422);
+}
 $expenseItems = null;
 try {
     $linkedReasons = personal_expense_linked_reasons($_POST['linked_expenses'] ?? '[]');
@@ -100,6 +105,13 @@ try {
     if ($lockedRecord !== null) {
         db()->rollBack();
         json_response(['ok' => false, 'message' => personal_expense_locked_message($lockedRecord)], 403);
+    }
+    if ($depositChanged) {
+        $saveDepositAdjustment = db()->prepare('INSERT INTO finance_personal_per_diem_edits
+            (worker_id, mark_date, amount_override, honorarios, additional_expense, additional_reason, observations, updated_by_user_id, deposit_adjustment)
+            VALUES (?, ?, NULL, NULL, NULL, NULL, \'\', ?, ?)
+            ON DUPLICATE KEY UPDATE deposit_adjustment = VALUES(deposit_adjustment)');
+        $saveDepositAdjustment->execute([$workerId, $markDate, (int) (current_user()['id'] ?? 0) ?: null, number_format((float) $depositAdjustment, 2, '.', '')]);
     }
     if (!$reasonOnly) {
         $save = db()->prepare('INSERT INTO finance_personal_per_diem_edits (worker_id, mark_date, amount_override, honorarios, additional_expense, additional_reason, observations, updated_by_user_id)
