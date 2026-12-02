@@ -17,6 +17,9 @@ function personal_per_diem_rules(): array
 function personal_per_diem(string $projectName, string $markDate): ?int
 {
     $projectKey = preg_replace('/[^A-Z0-9]/', '', mb_strtoupper($projectName, 'UTF-8'));
+    // Conservar los importes históricos que antes se calculaban sin guardarse.
+    // Desde el 03/12/2026, ENEL - ORYGEN se ingresa solo mediante edición manual.
+    if ($projectKey === 'ENELORYGEN') return $markDate <= '2026-12-02' ? 20 : null;
     $rule = personal_per_diem_rules()[$projectKey] ?? null;
     if ($rule === null) return null;
     $weekday = (int) date('N', strtotime($markDate));
@@ -753,7 +756,7 @@ require __DIR__ . '/../../includes/header.php';
                 <div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Proyecto</th><th>Lunes a viernes</th><th>Sábado y domingo</th></tr></thead><tbody>
                     <?php foreach (personal_per_diem_rules() as $rule): ?><tr><td><?= e($rule['project']) ?></td><td class="text-nowrap rule-rate">S/ <?= (int) $rule['weekday'] ?></td><td class="text-nowrap rule-rate">S/ <?= (int) $rule['weekend'] ?></td></tr><?php endforeach; ?>
                 </tbody></table></div>
-                <p class="text-muted small mb-0 mt-3">Si la marcación no tiene uno de estos proyectos, no se asigna viático automático.</p>
+                <p class="text-muted small mb-0 mt-3">ENEL - ORYGEN conserva el viático histórico de S/ 20 hasta el 02/12/2026. Desde el 03/12/2026 se registra manualmente. Los demás proyectos no incluidos no reciben viático automático.</p>
             </div>
             <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cerrar</button></div>
         </div>

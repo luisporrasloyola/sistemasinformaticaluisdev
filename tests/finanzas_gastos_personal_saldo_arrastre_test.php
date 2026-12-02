@@ -58,8 +58,9 @@ try {
     $check(personal_expense_initial_days('2026-11-02', '2026-12-01') === ['2026-11-02', '2026-12-01'],
         'Un rango de fechas debe incluir solo los días iniciales comprendidos en él.');
 
-    $check(personal_per_diem('ENEL - ORYGEN', '2026-12-01') === null,
-        'ENEL - ORYGEN no debe generar un viático automático.');
+    $check(personal_per_diem('ENEL - ORYGEN', '2026-12-02') === 20
+        && personal_per_diem('ENEL - ORYGEN', '2026-12-03') === null,
+        'El viático histórico de ENEL se conserva; las fechas nuevas son manuales.');
 
     $check($openingBalance === '-2084.78' && str_contains($screen, 'S/ -2,084.78'),
         'Diciembre debe mostrar el cierre de noviembre como saldo inicial.');
