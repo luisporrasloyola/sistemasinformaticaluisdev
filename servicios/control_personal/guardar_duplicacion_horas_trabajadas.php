@@ -40,13 +40,14 @@ try {
     if (!$report['worker']) throw new DomainException('No se encontró al trabajador.');
     $eligible = [];
     foreach ($report['individual_rows'] as $row) {
-        if ($row['entry'] !== '-' && $row['exit'] !== '-' && (int) ($row['base_overtime_minutes'] ?? 0) > 0) {
+        if ((($row['entry'] !== '-' && $row['exit'] !== '-') || !empty($row['segment_worked']))
+            && (int) ($row['base_overtime_minutes'] ?? 0) > 0) {
             $eligible[(string) $row['date']] = true;
         }
     }
     $toEnable = array_filter($requested);
     if (array_diff_key($toEnable, $eligible)) {
-        throw new DomainException('Una de las fechas ya no tiene entrada, salida y horas extras. Actualice el reporte.');
+        throw new DomainException('Una de las fechas ya no tiene un tramo cerrado y horas extras. Actualice el reporte.');
     }
     $userId = (int) (current_user()['id'] ?? 0) ?: null;
     $enable = $pdo->prepare('INSERT INTO attendance_worked_hour_doublings (worker_id, work_date, enabled_by_user_id) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE enabled_by_user_id = VALUES(enabled_by_user_id), enabled_at = NOW()');

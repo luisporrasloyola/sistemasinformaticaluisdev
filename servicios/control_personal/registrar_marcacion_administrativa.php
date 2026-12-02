@@ -6,6 +6,7 @@ require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../includes/attendance_location_access.php';
 require_once __DIR__ . '/../../includes/attendance_report_closure.php';
 require_once __DIR__ . '/../../includes/attendance_labor_regime_correction.php';
+require_once __DIR__ . '/../../includes/attendance_quick_marking.php';
 require_role('Administrador');
 verify_csrf($_POST['csrf_token'] ?? null);
 
@@ -39,13 +40,19 @@ if ($attendanceResult !== 'falta' && $type === 'entrada' && !in_array($attendanc
 }
 
 $pdo = db();
+if (!attendance_quick_segments_ready($pdo)) {
+    json_response(['ok'=>false,'message'=>'Falta instalar las tablas de tramos de asistencia.'],503);
+}
 $pdo->beginTransaction();
 try {
-    attendance_report_reopen_for_correction($pdo, $workerId, $date, $date, $reason,
-        (int) (current_user()['id'] ?? 0) ?: null);
     $workerStmt = $pdo->prepare('SELECT id FROM workers WHERE id=:id FOR UPDATE');
     $workerStmt->execute(['id'=>$workerId]);
     if (!$workerStmt->fetchColumn()) throw new DomainException('El trabajador ya no existe.');
+    $state = attendance_quick_state($pdo, $workerId, new DateTimeImmutable());
+    $open = $state['open_segment'];
+    $workDate = $type === 'salida' && $open ? (string) $state['work_date'] : $today;
+    attendance_report_reopen_for_correction($pdo, $workerId, $workDate, $today, $reason,
+        (int) (current_user()['id'] ?? 0) ?: null);
 
     if ($attendanceResult === 'falta') {
         $actorId = (int)(current_user()['id'] ?? 0) ?: null;
@@ -67,15 +74,15 @@ try {
         WHERE s.id=:schedule_id AND s.status=1 LIMIT 1");
     $catalogStmt->execute(['schedule_id'=>$scheduleId,'location_id'=>$locationId,'project_id'=>$projectId]);
     $catalog = $catalogStmt->fetch();
-    if (!attendance_worker_can_use_location($pdo, $workerId, $locationId, $today)) {
+    if (!attendance_worker_can_use_location($pdo, $workerId, $locationId, $workDate)) {
         throw new DomainException('El trabajador no está autorizado en este lugar de marcación. Configure su personal en Lugares de marcación.');
     }
     if (!$catalog) throw new DomainException('El horario, lugar o proyecto ya no está disponible.');
     $dayStmt = $pdo->prepare('SELECT entry_time,entry_start,entry_end,exit_time,exit_start FROM attendance_schedule_days WHERE schedule_id=:schedule AND day_of_week=:day AND status=1 LIMIT 1');
-    $dayStmt->execute(['schedule'=>$scheduleId,'day'=>(int)date('N')]);
+    $dayStmt->execute(['schedule'=>$scheduleId,'day'=>(int)date('N', strtotime($workDate))]);
     $scheduleDay = $dayStmt->fetch();
     if (!$scheduleDay) throw new DomainException('El horario no tiene una jornada configurada para hoy.');
-    if ($type === 'entrada') {
+    if ($type === 'entrada' && (int) ($state['completed_segments'] ?? 0) === 0) {
         $officialEntry = substr((string) ($scheduleDay['entry_time'] ?: $scheduleDay['entry_start']), 0, 5);
         $earliestEntry = substr((string) ($scheduleDay['entry_start'] ?: $scheduleDay['entry_time']), 0, 5);
         $earliestTimestamp = strtotime($today . ' ' . $earliestEntry);
@@ -87,17 +94,18 @@ try {
         }
     }
 
-    $marksStmt = $pdo->prepare('SELECT id,mark_type,mark_time,assignment_id,schedule_id FROM attendance_marks WHERE worker_id=:worker AND mark_date=:date ORDER BY marked_at,id FOR UPDATE');
-    $marksStmt->execute(['worker'=>$workerId,'date'=>$today]);
-    $marks = $marksStmt->fetchAll();
-    $entries = array_values(array_filter($marks, static fn(array $mark): bool => $mark['mark_type'] === 'entrada'));
-    $exits = array_values(array_filter($marks, static fn(array $mark): bool => $mark['mark_type'] === 'salida'));
-    if ($type === 'entrada' && $entries) throw new DomainException('La entrada de hoy ya está registrada.');
-    if ($exits) throw new DomainException('La salida de hoy ya está registrada; la jornada está cerrada.');
+    if ($state['issues']) throw new DomainException('Las marcaciones de esta fecha requieren revisión antes de agregar otra.');
+    if ($type === 'entrada' && $open) throw new DomainException('Primero cierre el tramo abierto.');
+    if ($type === 'entrada' && !empty($state['last_mark'])
+        && $today . ' ' . $time . ':00' <= (string) $state['last_mark']['marked_at']) {
+        throw new DomainException('La nueva entrada debe ser posterior a la última salida.');
+    }
     if ($type === 'salida') {
-        if (!$entries) throw new DomainException('Primero debe registrarse una entrada.');
-        $firstEntry = $entries[0];
-        if ($time < substr((string)$firstEntry['mark_time'], 0, 5)) throw new DomainException('La salida no puede ser anterior a la entrada.');
+        if (!$open) throw new DomainException('Primero debe registrarse una entrada.');
+        $entryStmt = $pdo->prepare('SELECT id,marked_at,assignment_id,schedule_id FROM attendance_marks WHERE id=? FOR UPDATE');
+        $entryStmt->execute([(int) $open['entry_mark_id']]);
+        $firstEntry = $entryStmt->fetch();
+        if (!$firstEntry || $today . ' ' . $time . ':00' <= (string) $firstEntry['marked_at']) throw new DomainException('La salida debe ser posterior a la entrada.');
         if ((int)$firstEntry['schedule_id'] !== $scheduleId) throw new DomainException('Seleccione el mismo horario usado en la entrada.');
         $assignmentId = (int)$firstEntry['assignment_id'];
     } else {
@@ -105,7 +113,7 @@ try {
             WHERE worker_id=:worker AND location_id=:location AND schedule_id=:schedule
               AND valid_from<=:date_from AND (valid_until IS NULL OR valid_until>=:date_until)
             ORDER BY status DESC,id DESC LIMIT 1");
-        $assignmentStmt->execute(['worker'=>$workerId,'location'=>$locationId,'schedule'=>$scheduleId,'date_from'=>$today,'date_until'=>$today]);
+        $assignmentStmt->execute(['worker'=>$workerId,'location'=>$locationId,'schedule'=>$scheduleId,'date_from'=>$workDate,'date_until'=>$workDate]);
         $assignmentId = (int)$assignmentStmt->fetchColumn();
         if (!$assignmentId) {
             $createAssignment = $pdo->prepare('INSERT INTO attendance_assignments
@@ -115,19 +123,29 @@ try {
                 'worker'=>$workerId,'location'=>$locationId,'schedule'=>$scheduleId,
                 'activity'=>$catalog['project_name'],
                 'instructions'=>'Registro generado desde marcación administrativa.',
-                'date_from'=>$today,'date_until'=>$today,
+                'date_from'=>$workDate,'date_until'=>$workDate,
                 'user'=>(int)(current_user()['id'] ?? 0) ?: null,
             ]);
             $assignmentId = (int)$pdo->lastInsertId();
         }
     }
 
+    if (attendance_quick_segments_ready($pdo)) {
+        $import = attendance_segments_import_legacy_day($pdo, $workerId, $workDate);
+        if ($import['issues']) throw new DomainException('Las marcaciones existentes requieren revisión antes de agregar otra.');
+    }
+
     $limit = $type === 'entrada'
         ? substr((string)($scheduleDay['entry_end'] ?: $scheduleDay['entry_time']), 0, 5)
         : substr((string)($scheduleDay['exit_time'] ?: $scheduleDay['exit_start']), 0, 5);
     if ($limit === '') throw new DomainException('El horario no tiene una hora válida para esta marcación.');
+    $scheduledExitAt = $workDate . ' ' . $limit . ':00';
+    $scheduledEntry = substr((string) ($scheduleDay['entry_time'] ?: $scheduleDay['entry_start']), 0, 5);
+    if ($type === 'salida' && $limit <= $scheduledEntry) {
+        $scheduledExitAt = (new DateTimeImmutable($workDate))->modify('+1 day')->format('Y-m-d') . ' ' . $limit . ':00';
+    }
     $status = $type === 'entrada' ? $attendanceResult
-        : ($time >= $limit ? 'salida_valida' : 'salida_anticipada');
+        : ($today . ' ' . $time . ':00' >= $scheduledExitAt ? 'salida_valida' : 'salida_anticipada');
     $actor = current_user();
     $actorId = (int)($actor['id'] ?? 0) ?: null;
     $actorName = trim((string)($actor['name'] ?? 'Administrador'));
@@ -140,18 +158,22 @@ try {
          0,0,0,'Registro administrativo sin GPS',0,0,:schedule_status,'registro_administrativo',:final_status,NULL,NULL,:observations)");
     $insert->execute([
         'assignment'=>$assignmentId,'worker'=>$workerId,'location'=>$locationId,'schedule'=>$scheduleId,
-        'project'=>$projectId,'type'=>$type,'date'=>$today,'time'=>$time . ':00',
+        'project'=>$projectId,'type'=>$type,'date'=>$workDate,'time'=>$time . ':00',
         'marked'=>$today . ' ' . $time . ':00','schedule_status'=>$status,'final_status'=>$status,'observations'=>$note,
     ]);
     $markId = (int)$pdo->lastInsertId();
     $audit = $pdo->prepare('INSERT INTO attendance_manual_adjustments
         (attendance_mark_id,worker_id,mark_date,mark_type,previous_time,new_time,previous_location_id,new_location_id,previous_status,new_status,reason,adjusted_by_user_id)
         VALUES (:mark,:worker,:date,:type,NULL,:time,NULL,:location,NULL,:status,:reason,:user)');
-    $audit->execute(['mark'=>$markId,'worker'=>$workerId,'date'=>$today,'type'=>$type,'time'=>$time . ':00',
+    $audit->execute(['mark'=>$markId,'worker'=>$workerId,'date'=>$workDate,'type'=>$type,'time'=>$time . ':00',
         'location'=>$locationId,'status'=>$status,'reason'=>$reason,'user'=>$actorId]);
+    if (attendance_quick_segments_ready($pdo)) {
+        attendance_segments_attach($pdo, $markId, $type === 'entrada' ? 'entry' : 'exit',
+            $type === 'salida' ? (int) $open['entry_mark_id'] : null);
+    }
     $clearOverride = $pdo->prepare('DELETE FROM attendance_manual_day_overrides WHERE worker_id=:worker AND mark_date=:date');
-    $clearOverride->execute(['worker'=>$workerId,'date'=>$today]);
-    if ($laborRegime !== '') attendance_labor_regime_correct($pdo, $workerId, $today, $laborRegime, $laborReason, $actorId);
+    $clearOverride->execute(['worker'=>$workerId,'date'=>$workDate]);
+    if ($laborRegime !== '') attendance_labor_regime_correct($pdo, $workerId, $workDate, $laborRegime, $laborReason, $actorId);
     $pdo->commit();
     json_response(['ok'=>true,'message'=>ucfirst($type) . ' registrada administrativamente.','status'=>$status]);
 } catch (Throwable $error) {

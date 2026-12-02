@@ -8,6 +8,8 @@ require_once __DIR__ . '/attendance_labor_cycle.php';
 require_once __DIR__ . '/attendance_report_hours.php';
 require_once __DIR__ . '/attendance_holiday_double.php';
 require_once __DIR__ . '/attendance_extra_day_dates.php';
+require_once __DIR__ . '/attendance_segment_time.php';
+require_once __DIR__ . '/attendance_segment_overtime.php';
 
 function attendance_report_time(?string $time): string
 {
@@ -378,9 +380,33 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
     }
     $scheduleDaysBySchedule = [];
     foreach (db()->query("SELECT schedule_id, day_of_week, entry_time, entry_start, entry_end,
-            break_start, break_end, exit_time, exit_start, exit_end, tolerance_minutes
+            exit_time, exit_start, exit_end, tolerance_minutes
         FROM attendance_schedule_days WHERE status = 1")->fetchAll() as $scheduleDay) {
         $scheduleDaysBySchedule[(int) $scheduleDay['schedule_id']][(int) $scheduleDay['day_of_week']] = $scheduleDay;
+    }
+
+    $segmentTotals = [];
+    $segmentPairsByDay = [];
+    $segmentAssignments = [];
+    $segmentScheduleDays = [];
+    $segmentCarryDates = [];
+    if ($workers && (int) db()->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='attendance_work_segments'")->fetchColumn()) {
+        $segmentRecords = attendance_segment_records_for_period(db(), array_column($workers, 'id'), $dateFrom, $dateTo);
+        $segmentTotals = attendance_segment_daily_totals($segmentRecords, $scheduleDaysBySchedule);
+        $segmentPairsByDay = attendance_segment_pairs_by_day($segmentRecords, $segmentTotals);
+        foreach ($segmentRecords as $record) {
+            if (empty($record['exit_at'])) continue;
+            $cursor = (string) $record['entry_at'];
+            $lastDate = date('Y-m-d', strtotime((string) $record['exit_at']) - 1);
+            for ($date = substr($cursor, 0, 10); $date <= $lastDate; $date = (new DateTimeImmutable($date))->modify('+1 day')->format('Y-m-d')) {
+                if ($date > (string) $record['work_date']) {
+                    $segmentCarryDates[(int) $record['worker_id']][$date] = true;
+                }
+                $segmentAssignments[(int) $record['worker_id']][$date] = (int) $record['assignment_id'];
+                $segmentScheduleDays[(int) $record['worker_id']][$date] =
+                    $scheduleDaysBySchedule[(int) $record['schedule_id']][(int) (new DateTimeImmutable((string) $record['work_date']))->format('N')] ?? null;
+            }
+        }
     }
 
     $programsByWorkerDateAssignment = [];
@@ -414,7 +440,7 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
         $markSql .= ' AND am.worker_id = :worker_id';
         $markParams['worker_id'] = $workerId;
     }
-    $markSql .= ' ORDER BY am.mark_date, am.mark_time';
+    $markSql .= ' ORDER BY am.mark_date, am.marked_at, am.id';
     $stmt = db()->prepare($markSql);
     $stmt->execute($markParams);
     foreach ($stmt->fetchAll() as $mark) {
@@ -544,6 +570,17 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
     }
     $calendarEvents = attendance_calendar_events_between($dateFrom, $dateTo);
     $holidayDoubleDisabled = attendance_holiday_double_disabled_between($dateFrom, $dateTo, array_map('intval', array_column($workers, 'id')));
+    $segmentEarlyAuthorizations = $workerId > 0 ? [$workerId => $earlyOvertimeAuthorized] : [];
+    foreach ($laborRegimes as $regimeWorkerId => $dates) {
+        foreach ($dates as $regimeDate => $regime) {
+            if (!empty($regime['allow_entry_overtime'])) {
+                $segmentEarlyAuthorizations[$regimeWorkerId][$regimeDate] = true;
+            }
+        }
+    }
+    $segmentOvertimeDays = attendance_segment_overtime_by_day(
+        $segmentRecords ?? [], $scheduleDaysBySchedule, $segmentTotals, $segmentEarlyAuthorizations
+    );
     $rows = [];
     $periodStart = new DateTimeImmutable($dateFrom);
     $periodEnd = new DateTimeImmutable($dateTo);
@@ -564,6 +601,9 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
             $allowRegimeEntryExtra = $laborRegime === '21x7' && !empty($laborRegimeRow['allow_entry_overtime']);
             $allowRegimeExitExtra = $laborRegime === '21x7' && !empty($laborRegimeRow['allow_exit_overtime']);
             $weekday = (int) $cursor->format('N');
+            $segmentDay = $segmentTotals[$id][$date] ?? null;
+            $configuredSegmentDay = $segmentDay && empty($segmentDay['break_pending']);
+            $segmentOvertimeDay = $segmentOvertimeDays[$id][$date] ?? null;
 
             $markedAssignmentsMap = $marksByWorkerAndDateAndAssignment[$id][$date] ?? [];
             $dateProgramsMap = $programsByWorkerDateAssignment[$id][$date] ?? [];
@@ -574,12 +614,12 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
             foreach ($markedAssignmentsMap as $markedAssignmentId => $assignmentMarks) {
                 if (!isset($assignmentsById[$markedAssignmentId])) continue;
                 if (isset($assignmentMarks['entrada']) &&
-                    (!isset($dailyMarks['entrada']) || $assignmentMarks['entrada']['mark_time'] < $dailyMarks['entrada']['mark_time'])) {
+                    (!isset($dailyMarks['entrada']) || $assignmentMarks['entrada']['marked_at'] < $dailyMarks['entrada']['marked_at'])) {
                     $dailyMarks['entrada'] = $assignmentMarks['entrada'];
                     $entryAssignmentId = $markedAssignmentId;
                 }
                 if (isset($assignmentMarks['salida']) &&
-                    (!isset($dailyMarks['salida']) || $assignmentMarks['salida']['mark_time'] > $dailyMarks['salida']['mark_time'])) {
+                    (!isset($dailyMarks['salida']) || $assignmentMarks['salida']['marked_at'] > $dailyMarks['salida']['marked_at'])) {
                     $dailyMarks['salida'] = $assignmentMarks['salida'];
                     $exitAssignmentId = $markedAssignmentId;
                 }
@@ -587,6 +627,8 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
             $markedAssignmentId = $entryAssignmentId ?? $exitAssignmentId;
             if ($markedAssignmentId !== null) {
                 $chosenAssignment = $assignmentsById[$markedAssignmentId];
+            } elseif ($configuredSegmentDay && isset($segmentAssignments[$id][$date])) {
+                $chosenAssignment = $assignmentsById[$segmentAssignments[$id][$date]] ?? null;
             } elseif ($dateProgramsMap) {
                 foreach ($dateProgramsMap as $programAssignmentId => $programCandidate) {
                     if (!isset($assignmentsById[$programAssignmentId])) continue;
@@ -625,11 +667,19 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 $manualOverride = $calendarEvent ? null : ($manualDayOverrides[$id][$date] ?? null);
                 // El día especial prevalece; las marcaciones permanecen intactas en la base.
                 $calendarOverrideType = (string) ($calendarEvent['event_type'] ?? '');
-                if ($manualOverride || (attendance_calendar_overrides_marks($calendarOverrideType)
-                    && !($laborCycle && $calendarOverrideType === 'rest'))) { $entry = null; $exit = null; }
+                $calendarSuppressesMarks = attendance_calendar_overrides_marks($calendarOverrideType)
+                    && !($laborCycle && $calendarOverrideType === 'rest');
+                if ($manualOverride || $calendarSuppressesMarks) { $entry = null; $exit = null; }
+                $activeSegmentDay = $configuredSegmentDay && !$manualOverride && !$calendarSuppressesMarks;
                 $program = $dateProgramsMap[$aid] ?? null;
                 $effectiveScheduleId = (int) ($entry['schedule_id'] ?? $exit['schedule_id'] ?? $program['schedule_id'] ?? $assignment['schedule_id']);
                 $scheduleDay = attendance_report_effective_schedule_day($assignment, $program, $entry, $exit, $scheduleDaysBySchedule, $weekday);
+                $exitScheduleDay = $exit
+                    ? attendance_report_effective_schedule_day($assignment, $program, null, $exit, $scheduleDaysBySchedule, $weekday)
+                    : $scheduleDay;
+                if (!$entry && !$exit && $activeSegmentDay) {
+                    $scheduleDay = $segmentScheduleDays[$id][$date] ?? $scheduleDay;
+                }
                 $eventType = (string) ($calendarEvent['event_type'] ?? '');
                 $holidayDoubleEnabled = $eventType === 'holiday' && !isset($holidayDoubleDisabled[$id][$date]);
                 $holidayCalendarOnlyMarks = $eventType === 'holiday'
@@ -646,8 +696,14 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                         $isLate = $delay > max(0, (int) ($scheduleDay['tolerance_minutes'] ?? 0));
                         if (($entry['location_status'] ?? '') === 'registro_administrativo' && ($entry['final_status'] ?? '') === 'puntual') $isLate = false;
                     }
-                    if ($exit && $scheduledEntry !== '' && $scheduledExit !== '') {
-                        $isEarlyExit = attendance_report_exit_is_early($scheduledEntry, $scheduledExit, (string) $exit['mark_time']);
+                    if ($exit && $exitScheduleDay) {
+                        $exitScheduledEntry = (string) ($exitScheduleDay['entry_time'] ?? $exitScheduleDay['entry_start'] ?? '');
+                        $exitScheduledExit = (string) ($exitScheduleDay['exit_time'] ?? $exitScheduleDay['exit_start'] ?? '');
+                        if ($exitScheduledEntry !== '' && $exitScheduledExit !== '') {
+                            $isEarlyExit = attendance_report_exit_is_early(
+                                $exitScheduledEntry, $exitScheduledExit, (string) $exit['mark_time']
+                            );
+                        }
                     }
                 }
                 if ($laborCycle) { $isLate = false; $isEarlyExit = false; }
@@ -656,10 +712,10 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 $stateKey = 'absent';
             } elseif ($holidayCalendarOnlyMarks) {
                 $stateKey = 'holiday';
-            } elseif ($entry || $exit) {
-                $stateKey = !$entry ? 'incomplete'
+            } elseif ($entry || $exit || $activeSegmentDay && $segmentDay['gross_minutes'] > 0) {
+                $stateKey = !$entry && !$exit && $activeSegmentDay ? 'attended' : (!$entry ? 'incomplete'
                     : ($isLate && $isEarlyExit ? 'late_early_exit'
-                    : ($isLate ? 'late' : ($isEarlyExit ? 'early_exit' : 'attended')));
+                    : ($isLate ? 'late' : ($isEarlyExit ? 'early_exit' : 'attended'))));
             } elseif ($isNonWorking) {
                 $stateKey = match ($eventType) {
                     'holiday' => 'holiday', 'vacation' => 'vacation', 'permission' => 'permission',
@@ -676,7 +732,7 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
             }
 
             $journeyKey = null;
-            if ($exit) {
+            if ($exit || $activeSegmentDay && $segmentDay['gross_minutes'] > 0) {
                 $journeyKey = 'completed';
             } elseif ($entry && $date < $today) {
                 $journeyKey = 'exit_incomplete';
@@ -697,6 +753,7 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
             $holidayOvertimeMinutes = 0;
             $earlyOvertimeMinutes = 0;
             $exitOvertimeMinutes = 0;
+            $accumulationOvertimeMinutes = 0;
             $earlyOvertimeEligible = false;
             $exitAfterSchedule = false;
             $scheduleLabel = '-';
@@ -738,6 +795,15 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 $exitOvertimeMinutes = $components['exit_minutes'];
                 $overtimeMinutes = $earlyOvertimeMinutes + $exitOvertimeMinutes;
             }
+            if ($activeSegmentDay && $segmentOvertimeDay) {
+                // En los regímenes especiales se conservan sus multiplicadores;
+                // solo se limita cada componente al tiempo efectivamente trabajado.
+                $earlyOvertimeEligible = (bool) $segmentOvertimeDay['early_eligible'];
+                $exitAfterSchedule = (bool) $segmentOvertimeDay['exit_after_schedule'];
+                $earlyOvertimeMinutes = (int) $segmentOvertimeDay['eligible_early_minutes'];
+                $exitOvertimeMinutes = (int) $segmentOvertimeDay['eligible_exit_minutes'];
+                $overtimeMinutes = $earlyOvertimeMinutes + $exitOvertimeMinutes;
+            }
             if ($eventType === 'holiday' && $entry && $scheduleDay) {
                 $holidayMinutes = attendance_holiday_apply_multiplier(
                     $workedMinutes, $scheduledMinutes, $earlyOvertimeMinutes, $exitOvertimeMinutes,
@@ -756,7 +822,7 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 if (!$allowRegimeExitExtra) $exitOvertimeMinutes = 0;
                 $overtimeMinutes = $earlyOvertimeMinutes + $exitOvertimeMinutes;
             }
-            $holidayScheduleCredit = $eventType === 'holiday' && !$entry && !$exit
+            $holidayScheduleCredit = $eventType === 'holiday' && !$entry && !$exit && !$activeSegmentDay
                 && $scheduleDay && $date < $today;
             if ($holidayScheduleCredit) {
                 $holidayCredit = attendance_report_holiday_calendar_credit($scheduledMinutes, $holidayDoubleEnabled);
@@ -767,11 +833,15 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 $lunchDeductionMinutes = $completedForLunch ? min(60, $workedMinutes) : 0;
                 $workedMinutes = attendance_report_worked_after_lunch($workedMinutes, $completedForLunch);
             }
+            if ($activeSegmentDay) {
+                $workedMinutes = (int) $segmentDay['net_minutes'];
+                $lunchDeductionMinutes = (int) $segmentDay['break_minutes'];
+            }
             if ($holidayCalendarOnlyMarks) $lateMinutes = 0;
             $baseWorkedMinutes = $workedMinutes;
             $workedDoubleSelected = isset($workedHourDoublings[$date]);
             $extraDayNumber = (int) ($extraDaysByWorker[$id][$date] ?? 0);
-            $extraDay = $extraDayNumber > 0 && ($entry || $exit) && $date < $today
+            $extraDay = $extraDayNumber > 0 && ($entry || $exit || $activeSegmentDay) && $date < $today
                 && $eventType === '' && !$manualOverride;
             $extraDayMinutes = 0;
             if ($extraDay) {
@@ -782,13 +852,22 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 $exitOvertimeMinutes = 0;
                 $overtimeMinutes = $extraDayMinutes;
             }
+            if ($activeSegmentDay && $segmentOvertimeDay && !$extraDay && $laborRegime === 'regular'
+                && $eventType === '' && !$manualOverride) {
+                $earlyOvertimeMinutes = (int) $segmentOvertimeDay['early_minutes'];
+                $exitOvertimeMinutes = (int) $segmentOvertimeDay['exit_minutes'];
+                $accumulationOvertimeMinutes = (int) $segmentOvertimeDay['accumulation_minutes'];
+                $overtimeMinutes = (int) $segmentOvertimeDay['total_minutes'];
+            }
             // La selección histórica por trabajador y fecha ahora duplica solo las horas extras.
             $baseOvertimeMinutes = $overtimeMinutes;
-            $overtimeDoubleApplied = $entry && $exit && $baseOvertimeMinutes > 0 && $workedDoubleSelected;
+            $overtimeDoubleApplied = ($entry && $exit || $activeSegmentDay)
+                && $baseOvertimeMinutes > 0 && $workedDoubleSelected;
             if ($overtimeDoubleApplied) {
                 $holidayOvertimeMinutes *= 2;
                 $earlyOvertimeMinutes *= 2;
                 $exitOvertimeMinutes *= 2;
+                $accumulationOvertimeMinutes *= 2;
                 $extraDayMinutes *= 2;
                 $overtimeMinutes = $baseOvertimeMinutes * 2;
             }
@@ -842,9 +921,14 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 'state_class' => $extraDay ? 'report-state-extra-day' : ($laborCycle && $laborCycle['rest'] && ($eventType === '' || $eventType === 'rest') ? 'report-state-rest' : $state['class']),
                 'journey_key' => $journeyKey, 'journey_label' => $journey['label'], 'journey_class' => $journey['class'],
                 'worked_minutes' => $workedMinutes, 'base_worked_minutes' => $baseWorkedMinutes,
+                'segment_worked' => (bool) ($activeSegmentDay && $segmentDay['gross_minutes'] > 0),
+                'mark_pairs' => !$manualOverride && !$calendarSuppressesMarks
+                    ? ($segmentPairsByDay[$id][$date] ?? []) : [],
+                'break_configuration_pending' => (bool) ($segmentDay && !empty($segmentDay['break_pending'])),
                 'overtime_double_selected' => $workedDoubleSelected,
                 'overtime_double_applied' => (bool) $overtimeDoubleApplied,
                 'base_overtime_minutes' => $baseOvertimeMinutes, 'scheduled_minutes' => $scheduledMinutes,
+                'accumulation_overtime_minutes' => $accumulationOvertimeMinutes,
                 'extra_day' => (bool) $extraDay, 'extra_day_minutes' => $extraDayMinutes,
                 'holiday_schedule_credit' => $holidayScheduleCredit,
                 'lunch_deduction_minutes' => $lunchDeductionMinutes,
@@ -867,6 +951,8 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 'calendar_event_id' => (int) ($calendarEvent['id'] ?? 0),
                 'calendar_event_type' => $eventType,
                 'holiday_double_enabled' => $holidayDoubleEnabled,
+                'holiday_cross_date_review' => $eventType === 'holiday' && $activeSegmentDay
+                    && !empty($segmentCarryDates[$id][$date]),
                 'holiday_double_applied' => $holidayDoubleEnabled && (bool) $scheduleDay
                     && ((bool) $entry || $holidayScheduleCredit),
                 'calendar_event_name' => (string) ($calendarEvent['name'] ?? ''),
@@ -1005,11 +1091,17 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
             $previousIndex = $bestEarlyRowByDay[$key];
             if ($minutes <= (int) $rows[$previousIndex]['early_overtime_minutes']) {
                 $row['early_overtime_minutes'] = 0;
-                $row['overtime_minutes'] = (int) $row['holiday_overtime_minutes'] + (int) $row['exit_overtime_minutes'];
+                $row['overtime_minutes'] = (int) $row['holiday_overtime_minutes']
+                    + (int) $row['exit_overtime_minutes']
+                    + (int) ($row['accumulation_overtime_minutes'] ?? 0)
+                    + (int) ($row['extra_day_minutes'] ?? 0);
                 continue;
             }
             $rows[$previousIndex]['early_overtime_minutes'] = 0;
-            $rows[$previousIndex]['overtime_minutes'] = (int) $rows[$previousIndex]['holiday_overtime_minutes'] + (int) $rows[$previousIndex]['exit_overtime_minutes'];
+            $rows[$previousIndex]['overtime_minutes'] = (int) $rows[$previousIndex]['holiday_overtime_minutes']
+                + (int) $rows[$previousIndex]['exit_overtime_minutes']
+                + (int) ($rows[$previousIndex]['accumulation_overtime_minutes'] ?? 0)
+                + (int) ($rows[$previousIndex]['extra_day_minutes'] ?? 0);
         }
         $bestEarlyRowByDay[$key] = $index;
     }
@@ -1078,7 +1170,7 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 : (count($periodScheduleIds) > 1 ? 'Varios horarios (ver detalle)' : ($selectedAssignment['schedule_name'] ?? 'Sin horario asignado'));
         }
     }
-    $summary = ['workdays' => 0, 'attendances' => 0, 'late' => 0, 'absent' => 0, 'leaves' => 0, 'vacations' => 0, 'worked_minutes' => 0, 'late_minutes' => 0, 'holiday_overtime_minutes' => 0, 'early_overtime_minutes' => 0, 'exit_overtime_minutes' => 0, 'extra_day_minutes' => 0, 'overtime_minutes' => 0, 'completed' => 0];
+    $summary = ['workdays' => 0, 'attendances' => 0, 'late' => 0, 'absent' => 0, 'leaves' => 0, 'vacations' => 0, 'worked_minutes' => 0, 'late_minutes' => 0, 'holiday_overtime_minutes' => 0, 'early_overtime_minutes' => 0, 'exit_overtime_minutes' => 0, 'accumulation_overtime_minutes' => 0, 'extra_day_minutes' => 0, 'overtime_minutes' => 0, 'completed' => 0];
     foreach ($individualRows as $row) {
         if ($row['is_workday']) $summary['workdays']++;
         if (in_array($row['state_key'], ['attended', 'late', 'early_exit', 'late_early_exit', 'incomplete', 'extra_day'], true)) $summary['attendances']++;
@@ -1092,6 +1184,7 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
         $summary['holiday_overtime_minutes'] += $row['holiday_overtime_minutes'];
         $summary['early_overtime_minutes'] += $row['early_overtime_minutes'];
         $summary['exit_overtime_minutes'] += $row['exit_overtime_minutes'];
+        $summary['accumulation_overtime_minutes'] += $row['accumulation_overtime_minutes'] ?? 0;
         $summary['extra_day_minutes'] += $row['extra_day_minutes'] ?? 0;
         $summary['overtime_minutes'] += $row['overtime_minutes'];
     }
@@ -1156,7 +1249,7 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
         } catch (Throwable $error) { $trips=[]; }
 
         try {
-            $quickMarksStmt = db()->prepare("SELECT am.mark_date, am.marked_at, am.location_id,
+            $quickMarksStmt = db()->prepare("SELECT am.mark_date, am.marked_at, am.mark_type, am.location_id,
                     l.name AS location_name, p.name AS project_name,
                     COALESCE(sd.entry_time,sd.entry_start) AS schedule_entry_time,
                     COALESCE(sd.exit_time,sd.exit_start) AS schedule_exit_time
@@ -1167,13 +1260,17 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                     AND sd.day_of_week=WEEKDAY(am.mark_date)+1 AND sd.status=1
                 WHERE am.worker_id=:worker_id
                   AND am.mark_date BETWEEN :date_from AND :date_to
-                  AND am.mark_type='entrada'
                   AND am.project_id IS NOT NULL
                 ORDER BY am.mark_date,am.marked_at,am.id");
             $quickMarksStmt->execute(['worker_id'=>$workerId,'date_from'=>$dateFrom,'date_to'=>$dateTo]);
             $previousQuickEntry = [];
             foreach ($quickMarksStmt->fetchAll() as $quickMark) {
                 $quickDate = (string) $quickMark['mark_date'];
+                if ($quickMark['mark_type'] === 'salida') {
+                    unset($previousQuickEntry[$quickDate]);
+                    continue;
+                }
+                if ($quickMark['mark_type'] !== 'entrada') continue;
                 if (isset($previousQuickEntry[$quickDate])) {
                     $previous = $previousQuickEntry[$quickDate];
                     $startTimestamp = strtotime((string) $previous['marked_at']);
@@ -1204,6 +1301,11 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
 
     return [
         'workers' => $workers, 'rows' => $rows, 'individual_rows' => $individualRows,
+        'pending_break_dates' => $workerId > 0 ? array_values(array_filter(
+            array_keys($segmentTotals[$workerId] ?? []),
+            static fn(string $date): bool => $date >= $dateFrom && $date <= $dateTo
+                && !empty($segmentTotals[$workerId][$date]['break_pending'])
+        )) : [],
         'daily_classification' => $dailyReconciliation['days'],
         'monthly_day_summary' => $monthlyDaySummary,
         'duplicate_days' => $dailyReconciliation['duplicate_days'],
@@ -1286,7 +1388,8 @@ function attendance_report_build_hours_ledger(int $workerId, string $throughMont
     $current = $months[$throughMonth];
     $labels = [];
     foreach (['opening_minutes', 'worked_minutes', 'holiday_overtime_minutes', 'early_overtime_minutes', 'extra_day_minutes',
-        'exit_overtime_minutes', 'overtime_minutes', 'redeemed_minutes', 'purchased_minutes', 'discounted_minutes', 'closing_minutes'] as $field) {
+        'exit_overtime_minutes', 'accumulation_overtime_minutes', 'overtime_minutes', 'redeemed_minutes',
+        'purchased_minutes', 'discounted_minutes', 'closing_minutes'] as $field) {
         $labels[$field] = attendance_report_hours_label($current[$field]);
     }
     return ['months' => $months, 'current' => $current, 'current_labels' => $labels,

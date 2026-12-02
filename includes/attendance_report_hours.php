@@ -55,6 +55,7 @@ function attendance_report_hours_ledger(
             'holiday_overtime_minutes' => 0,
             'early_overtime_minutes' => 0,
             'exit_overtime_minutes' => 0,
+            'accumulation_overtime_minutes' => 0,
             'overtime_minutes' => 0,
             'redeemed_days' => 0,
             'redeemed_saturday_days' => 0,
@@ -78,6 +79,7 @@ function attendance_report_hours_ledger(
         $ledger[$key]['holiday_overtime_minutes'] += max(0, (int) ($day['holiday_overtime_minutes'] ?? 0));
         $ledger[$key]['early_overtime_minutes'] += max(0, (int) ($day['early_overtime_minutes'] ?? 0));
         $ledger[$key]['exit_overtime_minutes'] += max(0, (int) ($day['exit_overtime_minutes'] ?? 0));
+        $ledger[$key]['accumulation_overtime_minutes'] += max(0, (int) ($day['accumulation_overtime_minutes'] ?? 0));
         if (empty($day['rest_justified']) && ($day['calendar_type'] ?? '') === 'rest' && ($day['rest_kind'] ?? '') === 'hours') {
             if ($date <= $asOfDate) {
                 $ledger[$key]['redeemed_days']++;
@@ -97,7 +99,8 @@ function attendance_report_hours_ledger(
         }
         $totals['opening_minutes'] = $balance;
         $totals['overtime_minutes'] = $totals['holiday_overtime_minutes'] + $totals['early_overtime_minutes']
-            + $totals['exit_overtime_minutes'] + $totals['extra_day_minutes'];
+            + $totals['exit_overtime_minutes'] + $totals['accumulation_overtime_minutes']
+            + $totals['extra_day_minutes'];
         $totals['purchased_minutes'] = max(0, (int) ($purchasedMinutesByMonth[$key] ?? 0));
         $totals['discounted_minutes'] = max(0, (int) ($discountedMinutesByMonth[$key] ?? 0));
         $balance += $totals['overtime_minutes'] - $totals['redeemed_minutes'] - $totals['purchased_minutes'] + $totals['discounted_minutes'];

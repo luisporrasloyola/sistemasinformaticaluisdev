@@ -101,6 +101,27 @@ function attendance_extra_day_dates(PDO $pdo, array $workerIds, string $from, st
         foreach ($marks->fetchAll() as $mark) {
             $markedDates[(int) $mark['worker_id']][(string) $mark['mark_date']] = true;
         }
+        // Un tramo nocturno cerrado también acredita su parte posterior a medianoche,
+        // aunque las dos marcaciones reales conserven la fecha de inicio del turno.
+        try {
+            $carry = $pdo->prepare("SELECT s.worker_id,s.work_date,x.marked_at AS exit_at
+                FROM attendance_work_segments s
+                JOIN attendance_marks x ON x.id=s.exit_mark_id
+                WHERE s.worker_id IN ($places)
+                  AND s.work_date BETWEEN DATE_SUB(?, INTERVAL 1 DAY) AND ?
+                  AND x.marked_at > ?");
+            $carry->execute([...$ids, $firstExtraDate, $end, $firstExtraDate . ' 00:00:00']);
+            foreach ($carry->fetchAll() as $segment) {
+                $last = date('Y-m-d', strtotime((string) $segment['exit_at']) - 1);
+                for ($spill = (new DateTimeImmutable((string) $segment['work_date']))->modify('+1 day')->format('Y-m-d');
+                    $spill <= $last && $spill <= $end;
+                    $spill = (new DateTimeImmutable($spill))->modify('+1 day')->format('Y-m-d')) {
+                    if ($spill >= $firstExtraDate) $markedDates[(int) $segment['worker_id']][$spill] = true;
+                }
+            }
+        } catch (PDOException $error) {
+            if ($error->getCode() !== '42S02') throw $error;
+        }
 
         $companies = [];
         $workers = $pdo->prepare("SELECT id, company_id FROM workers WHERE id IN ($places)");

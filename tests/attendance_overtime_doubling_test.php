@@ -41,10 +41,10 @@ foreach ($candidates as $candidate) {
             verify_overtime_doubling($before['late_minutes'] === $after['late_minutes'], 'Lateness changed.');
             verify_overtime_doubling((bool) ($after['overtime_double_applied'] ?? false) === $applies, 'Invalid application.');
             verify_overtime_doubling($after['overtime_minutes'] === $before['overtime_minutes'] * ($applies ? 2 : 1), 'Invalid overtime total.');
-            foreach (['holiday_overtime_minutes', 'early_overtime_minutes', 'exit_overtime_minutes', 'extra_day_minutes'] as $component) {
+            foreach (['holiday_overtime_minutes', 'early_overtime_minutes', 'exit_overtime_minutes', 'accumulation_overtime_minutes', 'extra_day_minutes'] as $component) {
                 verify_overtime_doubling($after[$component] === $before[$component] * ($applies ? 2 : 1), 'Invalid component: ' . $component);
             }
-            verify_overtime_doubling($after['overtime_minutes'] === $after['holiday_overtime_minutes'] + $after['early_overtime_minutes'] + $after['exit_overtime_minutes'] + $after['extra_day_minutes'], 'Breakdown does not match total.');
+            verify_overtime_doubling($after['overtime_minutes'] === $after['holiday_overtime_minutes'] + $after['early_overtime_minutes'] + $after['exit_overtime_minutes'] + ($after['accumulation_overtime_minutes'] ?? 0) + $after['extra_day_minutes'], 'Breakdown does not match total.');
             $extraIncrease += $after['overtime_minutes'] - $before['overtime_minutes'];
         }
         verify_overtime_doubling($original['summary']['worked_minutes'] === $doubled['summary']['worked_minutes'], 'Worked summary changed.');

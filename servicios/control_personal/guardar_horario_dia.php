@@ -87,14 +87,12 @@ if (!$stmt->fetch()) {
 }
 
 $stmt = db()->prepare('INSERT INTO attendance_schedule_days
-    (schedule_id, day_of_week, entry_time, entry_start, entry_end, break_start, break_end, exit_time, exit_start, exit_end, tolerance_minutes, status)
-    VALUES (:schedule_id, :day_of_week, :entry_time, :entry_start, :entry_end, NULL, NULL, :exit_time, :exit_start, :exit_end, :tolerance_minutes, 1)
+    (schedule_id, day_of_week, entry_time, entry_start, entry_end, exit_time, exit_start, exit_end, tolerance_minutes, status)
+    VALUES (:schedule_id, :day_of_week, :entry_time, :entry_start, :entry_end, :exit_time, :exit_start, :exit_end, :tolerance_minutes, 1)
     ON DUPLICATE KEY UPDATE
         entry_time = VALUES(entry_time),
         entry_start = VALUES(entry_start),
         entry_end = VALUES(entry_end),
-        break_start = NULL,
-        break_end = NULL,
         exit_time = VALUES(exit_time),
         exit_start = VALUES(exit_start),
         exit_end = VALUES(exit_end),

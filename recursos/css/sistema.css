@@ -7355,6 +7355,7 @@ input[type="checkbox"]:active {
 .attendance-matrix-detail-modal .modal-footer{padding:10px 20px;border-top:1px solid #e2e8f0;background:#fff}
 .attendance-detail-layout{display:grid;grid-template-columns:minmax(270px,.78fr) minmax(500px,1.55fr);gap:16px;align-items:stretch}
 .attendance-detail-controls{display:flex;flex-direction:column;gap:12px;min-width:0}
+.attendance-add-segment-trigger{display:inline-flex;align-items:center;justify-content:center;align-self:stretch;height:25px;min-height:25px;margin-top:8px;padding:1px 8px;font-size:.7rem;line-height:1;border-radius:6px}
 .attendance-detail-overview{display:flex;flex-direction:column;gap:13px;min-width:0;padding:16px;border:1px solid #dbeafe;border-radius:14px;background:linear-gradient(160deg,#fff 0%,#eff6ff 100%)}
 .attendance-detail-person{display:flex;align-items:center;gap:11px;padding:0 0 13px;border:0;border-bottom:1px solid #dbeafe;border-radius:0;background:transparent}
 .attendance-detail-person-icon{display:grid!important;place-items:center;width:42px;height:42px;min-width:42px;margin:0!important;border-radius:12px;background:#dbeafe;color:#2563eb;font-size:18px}

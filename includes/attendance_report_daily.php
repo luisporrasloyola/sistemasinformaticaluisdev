@@ -33,18 +33,22 @@ function attendance_report_classify_day(array $row, ?string $asOfDate = null): a
         && ($calendarType === '' || $calendarType === 'rest');
     if ($cycleRest && !$restJustified) $restKind = 'regime';
 
-    $worked = ($hasEntry && $state !== 'absent') || ($state === 'extra_day' && (int) ($row['extra_day_minutes'] ?? 0) > 0);
+    $worked = ($hasEntry && $state !== 'absent')
+        || (!empty($row['segment_worked']) && $state !== 'absent')
+        || ($state === 'extra_day' && (int) ($row['extra_day_minutes'] ?? 0) > 0);
     $incomplete = ($hasEntry && !$hasExit && $journey !== 'active') || (!$hasEntry && $hasExit);
-    $regular = $worked && $hasExit && $state === 'attended' && ($row['labor_regime'] ?? 'regular') === 'regular'
+    $regular = $worked && ($hasExit || !empty($row['segment_worked']))
+        && $state === 'attended' && ($row['labor_regime'] ?? 'regular') === 'regular'
         && $journey === 'completed'
         && (int) ($row['late_minutes'] ?? 0) === 0;
-    $futureUnmarked = $date > $asOfDate && !$hasEntry && !$hasExit;
+    $futureUnmarked = $date > $asOfDate && !$hasEntry && !$hasExit && empty($row['segment_worked']);
 
     return [
         'worker_id' => (int) ($row['worker_id'] ?? 0),
         'date' => $date,
         'has_entry' => $hasEntry,
         'has_exit' => $hasExit,
+        'segment_worked' => !empty($row['segment_worked']),
         'worked' => $worked,
         'regular' => $regular,
         'incomplete' => $incomplete,
@@ -66,6 +70,7 @@ function attendance_report_classify_day(array $row, ?string $asOfDate = null): a
         'holiday_overtime_minutes' => max(0, (int) ($row['holiday_overtime_minutes'] ?? 0)),
         'early_overtime_minutes' => max(0, (int) ($row['early_overtime_minutes'] ?? 0)),
         'exit_overtime_minutes' => max(0, (int) ($row['exit_overtime_minutes'] ?? 0)),
+        'accumulation_overtime_minutes' => max(0, (int) ($row['accumulation_overtime_minutes'] ?? 0)),
     ];
 }
 

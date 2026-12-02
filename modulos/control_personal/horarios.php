@@ -47,7 +47,7 @@ function schedule_day_minutes(array $day): int
     if ($entry === false || $exit === false) return 0;
     if ($exit < $entry) $exit += 86400;
     $minutes = max(0, (int) floor(($exit - $entry) / 60));
-    return max(0, $minutes - 60);
+    return max(0, $minutes - min(60, $minutes));
 }
 
 function schedule_advance_minutes(?string $entryTime, ?string $entryStart): int
@@ -121,7 +121,7 @@ require __DIR__ . '/../../includes/header.php';
                 <div class="schedule-overview">
                     <div class="schedule-overview-configured"><i class="fa-solid fa-calendar-check"></i><span>Días configurados</span><strong><?= $configuredDays ?></strong></div>
                     <div class="schedule-overview-pending"><i class="fa-solid fa-calendar-minus"></i><span>Días sin horario</span><strong><?= 7 - $configuredDays ?></strong></div>
-                    <div class="schedule-overview-hours"><i class="fa-solid fa-clock"></i><span>Horas semanales (1 h de almuerzo por día)</span><strong><?= e($weeklyHoursLabel) ?></strong></div>
+                    <div class="schedule-overview-hours"><i class="fa-solid fa-clock"></i><span>Horas semanales netas según refrigerio</span><strong><?= e($weeklyHoursLabel) ?></strong></div>
                 </div>
                 <div class="schedule-color-legend" aria-label="Leyenda de colores">
                     <span class="schedule-legend-entry"><i class="fa-solid fa-right-to-bracket"></i>Entrada</span>
@@ -147,6 +147,7 @@ require __DIR__ . '/../../includes/header.php';
                                 <div class="schedule-time-block schedule-time-entry"><span>Entrada</span><strong><?= e(short_time($day['entry_time'] ?? $day['entry_start'])) ?></strong><small>Puede marcar desde <?= e(short_time($day['entry_start'])) ?> · Puntual hasta <?= e(short_time($day['entry_end'])) ?></small></div>
                                 <div class="schedule-time-block schedule-time-exit"><span>Salida</span><strong><?= e(short_time($day['exit_time'] ?? $day['exit_start'])) ?></strong><small>Antes de esta hora se considera salida anticipada.</small></div>
                                 <div class="schedule-tolerance"><i class="fa-regular fa-clock me-1"></i>Tolerancia: <?= (int) $day['tolerance_minutes'] ?> min</div>
+                                <div class="schedule-tolerance">Refrigerio: hasta 1 hora por turno con salida</div>
                             <?php else: ?>
                                 <div class="empty-day"><i class="fa-regular fa-calendar-xmark"></i><span>Sin horario</span><small>Configure este día si corresponde laborar.</small></div>
                             <?php endif; ?>

@@ -4,6 +4,7 @@ require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../includes/attendance_projects.php';
 require_once __DIR__ . '/../../includes/attendance_overnight.php';
 require_once __DIR__ . '/../../includes/attendance_labor_cycle.php';
+require_once __DIR__ . '/../../includes/attendance_quick_marking.php';
 require_module_access('control_personal.control_asistencia');
 ensure_quick_attendance_marking_schema();
 
@@ -18,8 +19,9 @@ $worker = $workerStmt->fetch();
 if (!$worker) json_response(['ok'=>false,'message'=>'El trabajador no existe.'],404);
 
 $today = date('Y-m-d');
-$overnight = attendance_overnight_context(db(), $workerId, new DateTimeImmutable());
-$workDate = $overnight['work_date'] ?? $today;
+if (!attendance_quick_segments_ready(db())) json_response(['ok'=>false,'message'=>'Falta instalar database/attendance_work_segments.sql y attendance_work_segments_live.sql.'],503);
+$segmentState = attendance_quick_state(db(), $workerId, new DateTimeImmutable());
+$workDate = $segmentState['work_date'];
 $holidayStmt = db()->prepare("SELECT event_type FROM attendance_calendar_days
     WHERE status = 1 AND event_type IN ('holiday', 'non_working', 'vacation', 'permission', 'rest')
       AND calendar_date <= :today_start AND COALESCE(end_date, calendar_date) >= :today_end
@@ -41,16 +43,13 @@ $assignmentStmt = db()->prepare("SELECT aa.id,aa.location_id,aa.schedule_id,aa.p
 $assignmentStmt->execute(['worker_id'=>$workerId,'today'=>$workDate,'today_until'=>$workDate]);
 $assignment = $assignmentStmt->fetch() ?: null;
 
-$marksStmt = db()->prepare("SELECT id,mark_type,mark_time,marked_at,location_id,schedule_id,project_id
-    FROM attendance_marks WHERE worker_id=:worker_id AND mark_date=:today ORDER BY marked_at,id");
-$marksStmt->execute(['worker_id'=>$workerId,'today'=>$workDate]);
-$marks = $marksStmt->fetchAll();
+$marks = $segmentState['marks'];
 $regimeHistory = attendance_labor_cycle_history(db(), [$workerId], $workDate);
 $regimeState = attendance_labor_cycle_state($regimeHistory[$workerId] ?? [], $workDate);
 $laborRegime = $regimeState['regime'];
 $lastMark = $marks ? $marks[array_key_last($marks)] : null;
-$hasEntry = (bool)array_filter($marks,static fn(array $mark):bool=>$mark['mark_type']==='entrada');
-$hasExit = (bool)array_filter($marks,static fn(array $mark):bool=>$mark['mark_type']==='salida');
+$hasEntry = $segmentState['has_entry'];
+$hasExit = $segmentState['has_exit'];
 
 $defaultLocationId = (int)($lastMark['location_id'] ?? $assignment['location_id'] ?? 0);
 $defaultScheduleId = (int)($lastMark['schedule_id'] ?? $assignment['schedule_id'] ?? 0);
@@ -69,6 +68,12 @@ json_response([
     'marks'=>$marks,
     'has_entry'=>$hasEntry,
     'has_exit'=>$hasExit,
+    'has_open_segment'=>$segmentState['has_open_segment'],
+    'open_entry_mark_id'=>$segmentState['open_entry_mark_id'],
+    'completed_segments'=>$segmentState['completed_segments'],
+    'state_token'=>$segmentState['state_token'],
+    'state_problem'=>$segmentState['issues'] ? 'Las marcaciones de esta fecha requieren revisión administrativa.' : null,
+    'regime_locked'=>count($marks)>0,
     'can_self_mark'=>$linkedWorkerId === $workerId,
     'today'=>$today,
     'work_date'=>$workDate,

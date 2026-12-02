@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../includes/security.php';
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../includes/attendance_projects.php';
+require_once __DIR__ . '/../../includes/attendance_work_segments.php';
 ensure_quick_attendance_marking_schema();
 require_module_access('control_personal.control_asistencia');
 
@@ -16,13 +17,20 @@ if ($workerId <= 0) {
     json_response(['ok' => false, 'message' => 'Seleccione un trabajador.'], 400);
 }
 
+$linksAvailable = attendance_segments_schema_available(db());
+$segmentFields = $linksAvailable
+    ? 'segment_link.entry_mark_id AS segment_entry_mark_id, segment_link.event_kind AS segment_event_kind,'
+    : 'NULL AS segment_entry_mark_id, NULL AS segment_event_kind,';
+$segmentJoin = $linksAvailable ? 'LEFT JOIN attendance_work_segment_marks segment_link ON segment_link.mark_id = am.id' : '';
 $stmt = db()->prepare("SELECT am.id, am.assignment_id, am.mark_date, am.marked_at, am.mark_type, am.distance_meters,
+        {$segmentFields}
         am.final_status, am.photo_path, am.location_status, audit.reason AS administrative_reason,
         actor.name AS administrative_actor, w.full_name, l.name AS location_name, p.name AS project_name
     FROM attendance_marks am
     JOIN workers w ON w.id = am.worker_id
     JOIN attendance_locations l ON l.id = am.location_id
     LEFT JOIN attendance_projects p ON p.id = am.project_id
+    {$segmentJoin}
     LEFT JOIN attendance_manual_adjustments audit ON audit.id = (
         SELECT MIN(a.id) FROM attendance_manual_adjustments a WHERE a.attendance_mark_id = am.id
     ) AND am.location_status = 'registro_administrativo'
@@ -40,6 +48,19 @@ $stmt = db()->prepare("SELECT am.id, am.assignment_id, am.mark_date, am.marked_a
 $stmt->execute(['worker_id' => $workerId]);
 
 $rawMarks = $stmt->fetchAll();
+$orderedSegmentIds = [];
+if ($linksAvailable && $rawMarks) {
+    $dates = array_column($rawMarks, 'mark_date');
+    $numbers = db()->prepare('SELECT s.work_date,s.entry_mark_id FROM attendance_work_segments s
+        JOIN attendance_marks e ON e.id=s.entry_mark_id
+        WHERE s.worker_id=? AND s.work_date BETWEEN ? AND ?
+        ORDER BY s.work_date,e.marked_at,e.id');
+    $numbers->execute([$workerId, min($dates), max($dates)]);
+    foreach ($numbers->fetchAll(PDO::FETCH_ASSOC) as $segment) {
+        $date = (string) $segment['work_date'];
+        $orderedSegmentIds[$date][(int) $segment['entry_mark_id']] = count($orderedSegmentIds[$date] ?? []) + 1;
+    }
+}
 $grouped = [];
 foreach ($rawMarks as $row) {
     $timestamp = strtotime((string) $row['marked_at']);
@@ -104,7 +125,7 @@ foreach ($grouped as $day) {
     ];
 }
 
-$marks = array_map(static function (array $row): array {
+$marks = array_map(static function (array $row) use ($orderedSegmentIds): array {
     return [
         'date'=>date('d/m/Y',strtotime((string)$row['mark_date'])),
         'time'=>date('H:i',strtotime((string)$row['marked_at'])),
@@ -115,16 +136,24 @@ $marks = array_map(static function (array $row): array {
         'distance'=>round((float)$row['distance_meters'],2),
         'status'=>(string)$row['final_status'],
         'photo_path'=>$row['photo_path']?(string)$row['photo_path']:null,
+        'administrative'=>$row['location_status']==='registro_administrativo',
+        'pair_number'=>$orderedSegmentIds[(string) $row['mark_date']][(int) ($row['segment_entry_mark_id'] ?? 0)] ?? null,
+        'pair_event'=>(string) ($row['segment_event_kind'] ?? ''),
     ];
 }, $rawMarks);
 $movements = [];
 $previousEntryByDate = [];
 foreach (array_reverse($rawMarks) as $row) {
+    $dateKey = (string) $row['mark_date'];
+    if ((string) $row['mark_type'] === 'salida') {
+        // La próxima entrada inicia otro tramo, incluso si vuelve al mismo lugar.
+        unset($previousEntryByDate[$dateKey]);
+        continue;
+    }
     if ((string) $row['mark_type'] !== 'entrada') {
         continue;
     }
 
-    $dateKey = (string) $row['mark_date'];
     if (isset($previousEntryByDate[$dateKey])) {
         $previous = $previousEntryByDate[$dateKey];
         $startTimestamp = strtotime((string) $previous['marked_at']);
@@ -154,19 +183,7 @@ $perPage = 10;
 $marksPage = max(1, (int) ($_GET['marks_page'] ?? 1));
 $movementsPage = max(1, (int) ($_GET['movements_page'] ?? 1));
 
-$journeyMarks = [];
-foreach ($rows as $day) {
-    if ($day['entry']) {
-        $journeyMarks[] = array_merge($day['entry'], [
-            'date' => $day['date'], 'worker' => $day['worker'], 'type' => 'Entrada',
-        ]);
-    }
-    if ($day['exit']) {
-        $journeyMarks[] = array_merge($day['exit'], [
-            'date' => $day['date'], 'worker' => $day['worker'], 'type' => 'Salida',
-        ]);
-    }
-}
+$journeyMarks = $marks; // Mostrar todas las entradas/salidas, incluidos reingresos.
 
 $marksTotal = count($journeyMarks);
 $movementsTotal = count($movements);

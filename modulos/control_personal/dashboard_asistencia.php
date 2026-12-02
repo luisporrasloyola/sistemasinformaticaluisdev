@@ -166,7 +166,7 @@ function cp_badge_class(?string $status): string
 }
 
 $scheduleDaysBySchedule = [];
-$scheduleDayRows = db()->query('SELECT schedule_id, day_of_week, entry_time, entry_start, exit_time, exit_start, tolerance_minutes, break_start, break_end
+$scheduleDayRows = db()->query('SELECT schedule_id, day_of_week, entry_time, entry_start, exit_time, exit_start, tolerance_minutes
     FROM attendance_schedule_days
     WHERE status = 1')->fetchAll();
 foreach ($scheduleDayRows as $scheduleDayRow) {
@@ -995,11 +995,14 @@ document.addEventListener('DOMContentLoaded', () => {
                     <div class="alert alert-warning d-none" id="matrixClosedReportWarning" role="status">Este mes ya tiene un cierre. Si guarda una corrección, el reporte se actualizará y ambas partes deberán cerrarlo nuevamente. Los cierres anteriores quedarán auditados.</div>
                     <div class="attendance-manual-locked d-none" id="matrixManualLocked" role="status">
                         <span><i class="fa-solid fa-calendar-day"></i></span>
-                        <div><strong>Corrección aún no disponible</strong><p id="matrixManualLockedMessage">La jornada actual todavía está en curso.</p><small>Podrá corregirse a partir del día siguiente.</small><button class="btn btn-outline-primary btn-sm d-none mt-2" type="button" id="matrixAdminMarkOpen"><i class="fa-solid fa-user-clock me-1"></i>Registrar marcación administrativa de hoy</button></div>
+                        <div><strong>Corrección aún no disponible</strong><p id="matrixManualLockedMessage">La jornada actual todavía está en curso.</p><small>Podrá corregirse a partir del día siguiente.</small></div>
                     </div>
+                    <button class="btn btn-outline-primary btn-sm d-none mb-3" type="button" id="matrixAdminMarkOpen"><i class="fa-solid fa-user-clock me-1"></i>Registrar marcación administrativa de hoy</button>
                     <form id="attendanceManualCorrectionForm" class="attendance-manual-form">
                         <input type="hidden" name="worker_id" id="matrixManualWorkerId"><input type="hidden" name="mark_date" id="matrixManualDate">
-                        <div class="attendance-manual-heading"><span><i class="fa-solid fa-user-clock"></i></span><div><strong>Corrección administrativa</strong><small>Corrige la primera entrada y la última salida; los puntos de ruta se conservan.</small></div></div>
+                        <div class="attendance-manual-heading"><span><i class="fa-solid fa-user-clock"></i></span><div><strong>Corrección administrativa</strong><small>Seleccione la pareja de marcaciones que desea corregir. Los puntos de ruta se conservan.</small></div></div>
+                        <div class="mb-3 d-none" id="matrixManualPairWrap"><label class="form-label fw-semibold" for="matrixManualPair">Tramo a corregir</label><select class="form-select" id="matrixManualPair"></select><small class="text-muted">La entrada y salida de cada opción pertenecen al mismo tramo.</small></div>
+                        <input type="hidden" name="entry_mark_id" id="matrixManualEntryMarkId"><input type="hidden" name="exit_mark_id" id="matrixManualExitMarkId">
                         <fieldset class="attendance-result-choice"><legend>Resultado de asistencia</legend><div class="attendance-result-options">
                             <label class="attendance-result-option result-on-time" for="matrixManualResultPunctual"><input type="radio" name="attendance_result" id="matrixManualResultPunctual" value="puntual" required><span><i class="fa-solid fa-circle-check"></i><strong>Asistió sin incidencias</strong></span></label>
                             <label class="attendance-result-option result-late" for="matrixManualResultLate"><input type="radio" name="attendance_result" id="matrixManualResultLate" value="tardanza" required><span><i class="fa-solid fa-clock"></i><strong>Asistió con tardanza</strong></span></label>
@@ -1038,10 +1041,9 @@ document.addEventListener('DOMContentLoaded', () => {
                             <div class="attendance-manual-location attendance-mark-input"><label class="form-label" for="matrixManualEntryLocation">Lugar de marcación de entrada</label><select class="form-select select2-searchable" name="entry_location_id" id="matrixManualEntryLocation" data-placeholder="Buscar lugar de entrada" data-no-results="No se encontraron lugares"><option value="">Seleccione un lugar</option><?php foreach ($attendanceLocations as $location): ?><option value="<?= (int) $location['id'] ?>"><?= e($location['name']) ?></option><?php endforeach; ?></select></div>
                             <div class="attendance-manual-location attendance-mark-input"><label class="form-label" for="matrixManualExitLocation">Lugar de marcación de salida</label><select class="form-select select2-searchable" name="exit_location_id" id="matrixManualExitLocation" data-placeholder="Buscar lugar de salida" data-no-results="No se encontraron lugares"><option value="">Seleccione un lugar</option><?php foreach ($attendanceLocations as $location): ?><option value="<?= (int) $location['id'] ?>"><?= e($location['name']) ?></option><?php endforeach; ?></select></div>
                             <div class="attendance-manual-location attendance-manual-project attendance-mark-input"><label class="form-label" for="matrixManualProject">Proyecto</label><select class="form-select select2-searchable" name="project_id" id="matrixManualProject" data-placeholder="Buscar proyecto" data-no-results="No se encontraron proyectos"><option value="">Sin proyecto</option><?php foreach ($correctionProjects as $project): ?><option value="<?= (int) $project['id'] ?>" <?= (int) $project['status'] === 1 ? '' : 'disabled' ?>><?= e($project['name']) ?></option><?php endforeach; ?></select></div>
-                            <small class="attendance-location-help">Los puntos de ruta ya registrados no serán modificados.</small>
                         </div>
                         <div class="attendance-manual-reason mt-2"><label class="form-label" for="matrixManualReason">Observación</label><textarea class="form-control" name="reason" id="matrixManualReason" rows="2" maxlength="500" required placeholder="Ej.: El servidor no estuvo disponible durante el ingreso."></textarea></div>
-                        <div class="attendance-manual-actions"><small><i class="fa-solid fa-lock"></i> El cambio quedará auditado con su usuario y fecha.</small></div>
+                        <button class="btn btn-success btn-sm attendance-add-segment-trigger d-none" type="button" id="matrixAddSegmentOpen"><i class="fa-solid fa-plus me-1"></i>Agregar otro tramo</button>
                     </form>
                     <form id="attendanceLaborRegimeForm" class="attendance-labor-regime-form">
                         <div class="attendance-manual-heading"><span><i class="fa-solid fa-user-gear"></i></span><div><strong>Corregir régimen laboral</strong><small>Regular interrumpe el ciclo; 21×7 lo inicia o continúa. Las marcaciones se conservan.</small></div></div>
@@ -1062,6 +1064,33 @@ document.addEventListener('DOMContentLoaded', () => {
     </div>
 </div>
 <?php if (is_admin()): ?>
+<div class="modal fade" id="attendanceAddSegmentModal" tabindex="-1" aria-labelledby="attendanceAddSegmentTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <form class="modal-content" id="attendanceAddSegmentForm">
+            <div class="modal-header">
+                <div><h2 class="modal-title fs-5" id="attendanceAddSegmentTitle">Agregar otro tramo</h2><small class="text-muted" id="addSegmentWorkerLabel"></small></div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" name="worker_id" id="addSegmentWorkerId">
+                <input type="hidden" name="work_date" id="addSegmentWorkDate">
+                <p class="text-muted small">Registre una nueva entrada y su salida, posteriores a la última salida. Las marcaciones anteriores se conservan.</p>
+                <div class="alert alert-warning d-none" id="addSegmentClosedReportWarning">Este mes tiene un cierre. Al guardar, el reporte se actualizará y deberá cerrarse nuevamente.</div>
+                <div class="row g-3">
+                    <div class="col-sm-6"><label class="form-label" for="addSegmentEntryTime">Nueva entrada</label><input class="form-control" type="time" name="entry_time" id="addSegmentEntryTime" required></div>
+                    <div class="col-sm-6"><label class="form-label" for="addSegmentExitTime">Nueva salida</label><input class="form-control" type="time" name="exit_time" id="addSegmentExitTime" required></div>
+                    <div class="col-12"><label class="form-check-label"><input class="form-check-input me-2" type="checkbox" name="exit_next_day" value="1" id="addSegmentExitNextDay">La salida fue al día siguiente</label></div>
+                    <div class="col-12"><label class="form-label" for="addSegmentSchedule">Horario</label><select class="form-select" name="schedule_id" id="addSegmentSchedule" required><option value="">Seleccione un horario</option><?php foreach ($adminMarkSchedules as $schedule): ?><option value="<?= (int) $schedule['id'] ?>"><?= e($schedule['name']) ?></option><?php endforeach; ?></select></div>
+                    <div class="col-sm-6"><label class="form-label" for="addSegmentEntryLocation">Lugar de entrada</label><select class="form-select" name="entry_location_id" id="addSegmentEntryLocation" required><option value="">Seleccione un lugar</option><?php foreach ($attendanceLocations as $location): ?><option value="<?= (int) $location['id'] ?>"><?= e($location['name']) ?></option><?php endforeach; ?></select></div>
+                    <div class="col-sm-6"><label class="form-label" for="addSegmentExitLocation">Lugar de salida</label><select class="form-select" name="exit_location_id" id="addSegmentExitLocation" required><option value="">Seleccione un lugar</option><?php foreach ($attendanceLocations as $location): ?><option value="<?= (int) $location['id'] ?>"><?= e($location['name']) ?></option><?php endforeach; ?></select></div>
+                    <div class="col-12"><label class="form-label" for="addSegmentProject">Proyecto</label><select class="form-select" name="project_id" id="addSegmentProject"><option value="">Sin proyecto</option><?php foreach ($correctionProjects as $project): ?><option value="<?= (int) $project['id'] ?>" <?= (int) $project['status'] === 1 ? '' : 'disabled' ?>><?= e($project['name']) ?></option><?php endforeach; ?></select></div>
+                    <div class="col-12"><label class="form-label" for="addSegmentReason">Motivo</label><textarea class="form-control" name="reason" id="addSegmentReason" maxlength="500" rows="2" required placeholder="Explique por qué se registra este tramo administrativamente."></textarea></div>
+                </div>
+            </div>
+            <div class="modal-footer"><button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-success" type="submit"><i class="fa-solid fa-floppy-disk me-1"></i>Guardar tramo</button></div>
+        </form>
+    </div>
+</div>
 <div class="modal fade" id="attendanceAdminMarkModal" tabindex="-1" aria-labelledby="attendanceAdminMarkTitle" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable admin-mark-dialog">
         <form class="modal-content admin-mark-modal" id="attendanceAdminMarkForm">

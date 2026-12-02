@@ -6,6 +6,7 @@ require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../includes/attendance_report_closure.php';
 require_once __DIR__ . '/../../includes/attendance_calendar.php';
 require_once __DIR__ . '/../../includes/attendance_labor_regime_correction.php';
+require_once __DIR__ . '/../../includes/attendance_work_segments.php';
 
 require_role('Administrador');
 verify_csrf($_POST['csrf_token'] ?? null);
@@ -33,6 +34,8 @@ $workerId = max(0, (int) ($_POST['worker_id'] ?? 0));
 $markDate = trim((string) ($_POST['mark_date'] ?? ''));
 $entryTime = trim((string) ($_POST['entry_time'] ?? ''));
 $exitTime = trim((string) ($_POST['exit_time'] ?? ''));
+$selectedEntryMarkId = max(0, (int) ($_POST['entry_mark_id'] ?? 0));
+$selectedExitMarkId = max(0, (int) ($_POST['exit_mark_id'] ?? 0));
 $reason = trim((string) ($_POST['reason'] ?? ''));
 $requestedLaborRegime = trim((string) ($_POST['labor_regime'] ?? ''));
 $laborReason = trim((string) ($_POST['labor_reason'] ?? ''));
@@ -59,6 +62,11 @@ if ($reason === '' || mb_strlen($reason) > 500) manual_response(['ok' => false, 
 if ($projectProvided && $projectId < 0) manual_response(['ok' => false, 'message' => 'Seleccione un proyecto válido.'], 422);
 
 $pdo = db();
+$affectedEndDate = static function (PDO $pdo, int $worker, string $date, string $proposedEnd = ''): string {
+    $stmt = $pdo->prepare('SELECT MAX(DATE(marked_at)) FROM attendance_marks WHERE worker_id=? AND mark_date=?');
+    $stmt->execute([$worker, $date]);
+    return max($date, (string) ($stmt->fetchColumn() ?: $date), $proposedEnd ?: $date);
+};
 $actor = current_user();
 $actorId = (int) ($actor['id'] ?? 0) ?: null;
 $actorName = trim((string) ($actor['name'] ?? 'Administrador'));
@@ -83,12 +91,11 @@ if ($projectProvided && $projectId > 0) {
 if ($attendanceResult === 'falta') {
     try {
         $pdo->beginTransaction();
-        attendance_report_reopen_for_correction($pdo, $workerId, $markDate, $markDate, $reason, $actorId);
         $workerStmt = $pdo->prepare('SELECT id FROM workers WHERE id = :id LIMIT 1 FOR UPDATE');
         $workerStmt->execute(['id' => $workerId]);
-        if (!$workerStmt->fetchColumn()) {
-            throw new RuntimeException('El trabajador no existe.');
-        }
+        if (!$workerStmt->fetchColumn()) throw new DomainException('El trabajador no existe.');
+        $reopenUntil = $affectedEndDate($pdo, $workerId, $markDate);
+        attendance_report_reopen_for_correction($pdo, $workerId, $markDate, $reopenUntil, $reason, $actorId);
         if ($sameDay) {
             $existingMarkStmt = $pdo->prepare('SELECT id FROM attendance_marks WHERE worker_id=:worker AND mark_date=:date LIMIT 1 FOR UPDATE');
             $existingMarkStmt->execute(['worker' => $workerId, 'date' => $markDate]);
@@ -144,6 +151,15 @@ $stmt = $pdo->prepare("SELECT aa.*, am.schedule_id AS marked_schedule_id FROM at
     ORDER BY (am.mark_type='entrada') DESC,am.mark_time,am.id LIMIT 1");
 $stmt->execute(['worker' => $workerId, 'date' => $markDate]);
 $assignment = $stmt->fetch() ?: null;
+if ($selectedEntryMarkId > 0) {
+    $selectedAssignment = $pdo->prepare("SELECT aa.*, am.schedule_id AS marked_schedule_id
+        FROM attendance_marks am JOIN attendance_assignments aa ON aa.id=am.assignment_id
+        WHERE am.id=:mark AND am.worker_id=:worker AND am.mark_date=:date
+          AND am.mark_type='entrada' LIMIT 1");
+    $selectedAssignment->execute(['mark' => $selectedEntryMarkId, 'worker' => $workerId, 'date' => $markDate]);
+    $assignment = $selectedAssignment->fetch() ?: null;
+    if (!$assignment) manual_response(['ok' => false, 'message' => 'El tramo seleccionado ya no corresponde a esta jornada. Actualice la página.'], 409);
+}
 if (!$assignment && !$sameDay) {
     $stmt = $pdo->prepare("SELECT * FROM attendance_assignments WHERE worker_id=:worker AND valid_from<=:date1
         AND (valid_until IS NULL OR valid_until>=:date2) ORDER BY status DESC,valid_from DESC,id DESC LIMIT 1");
@@ -178,34 +194,52 @@ $officialExit = substr((string) (($useProgramHours ? $program['exit_time'] : nul
 $officialEntry = (string) (($useProgramHours ? $program['entry_time'] : null) ?? $scheduleDay['entry_time'] ?? $scheduleDay['entry_start'] ?? '');
 $entryTolerance = max(0, (int) (($useProgramHours ? $program['tolerance_minutes'] : null) ?? $scheduleDay['tolerance_minutes'] ?? 0));
 $overnightSchedule = $officialEntry !== '' && $officialExit <= $officialEntry;
-if ($entryTime !== '' && $exitTime !== '' && $exitTime < $entryTime && !$overnightSchedule) {
+$selectedExitNextDay = false;
+if ($selectedExitMarkId > 0) {
+    $selectedExitDate = $pdo->prepare("SELECT DATE(marked_at) FROM attendance_marks
+        WHERE id=? AND worker_id=? AND mark_date=? AND mark_type='salida' LIMIT 1");
+    $selectedExitDate->execute([$selectedExitMarkId, $workerId, $markDate]);
+    $selectedExitNextDay = (string) $selectedExitDate->fetchColumn() > $markDate;
+}
+if ($entryTime !== '' && $exitTime !== '' && $exitTime < $entryTime && !$overnightSchedule && !$selectedExitNextDay) {
     manual_response(['ok' => false, 'message' => 'La hora de salida no puede ser anterior a la entrada en este horario.'], 422);
 }
 if ($exitTime !== '') {
-    $exitMarkDate = $overnightSchedule && $exitTime < substr($officialEntry, 0, 5)
+    $exitMarkDate = $selectedExitNextDay || ($overnightSchedule && $exitTime < substr($officialEntry, 0, 5))
         ? (new DateTimeImmutable($markDate))->modify('+1 day')->format('Y-m-d') : $markDate;
     if ($exitMarkDate . ' ' . $exitTime > date('Y-m-d H:i')) {
         manual_response(['ok' => false, 'message' => 'La hora de salida corregida no puede ser futura.'], 422);
     }
 }
 
-$saveMark = static function (string $type, string $time, int $locationId) use ($pdo, $workerId, $markDate, $assignment, $program, $scheduleId, $officialEntry, $officialExit, $overnightSchedule, $reason, $actorId, $actorName, $attendanceResult, $sameDay, $allowTodayExit, $requestedScheduleId, $markedScheduleId, $projectProvided, $projectId): void {
+$saveMark = static function (string $type, string $time, int $locationId) use ($pdo, $workerId, $markDate, $assignment, $program, $scheduleId, $officialEntry, $officialExit, $overnightSchedule, $selectedExitNextDay, $reason, $actorId, $actorName, $attendanceResult, $sameDay, $allowTodayExit, $requestedScheduleId, $markedScheduleId, $projectProvided, $projectId, $selectedEntryMarkId, $selectedExitMarkId): int {
     $normalized = $time . ':00';
-    $markedAtDate = $type === 'salida' && $overnightSchedule && $normalized < $officialEntry
+    $markedAtDate = $type === 'salida' && ($selectedExitNextDay || ($overnightSchedule && $normalized < $officialEntry))
         ? (new DateTimeImmutable($markDate))->modify('+1 day')->format('Y-m-d') : $markDate;
     $markedAt = $markedAtDate . ' ' . $normalized;
     $scheduledExitAt = $markDate . ' ' . $officialExit;
     if ($overnightSchedule) $scheduledExitAt = (new DateTimeImmutable($markDate))->modify('+1 day')->format('Y-m-d') . ' ' . $officialExit;
     $status = $attendanceResult === 'feriado' ? 'feriado' : ($type === 'entrada' ? $attendanceResult : ($markedAt >= $scheduledExitAt ? 'salida_valida' : 'salida_anticipada'));
-    $markOrder = $type === 'entrada' ? 'mark_time ASC,id ASC' : 'mark_time DESC,id DESC';
-    $find = $pdo->prepare("SELECT * FROM attendance_marks WHERE worker_id=:worker AND mark_date=:date AND mark_type=:type ORDER BY {$markOrder} LIMIT 1 FOR UPDATE");
-    $find->execute(['worker' => $workerId, 'date' => $markDate, 'type' => $type]);
-    $existing = $find->fetch() ?: null;
+    $selectedId = $type === 'entrada' ? $selectedEntryMarkId : $selectedExitMarkId;
+    if ($selectedId) {
+        $find = $pdo->prepare('SELECT * FROM attendance_marks WHERE id=? AND worker_id=? AND mark_date=? AND mark_type=? FOR UPDATE');
+        $find->execute([$selectedId, $workerId, $markDate, $type]);
+        $existing = $find->fetch() ?: null;
+        if (!$existing) throw new DomainException('La marcación seleccionada ya no corresponde a esta fecha. Actualice la página.');
+    } elseif ($type === 'salida' && $selectedEntryMarkId) {
+        $existing = null;
+    } else {
+        $find = $pdo->prepare('SELECT * FROM attendance_marks WHERE worker_id=? AND mark_date=? AND mark_type=? ORDER BY marked_at,id FOR UPDATE');
+        $find->execute([$workerId, $markDate, $type]);
+        $candidates = $find->fetchAll();
+        if (count($candidates) > 1) throw new DomainException('Seleccione el tramo exacto antes de corregir esta marcación.');
+        $existing = $candidates[0] ?? null;
+    }
     if ($existing && $requestedScheduleId > 0 && $requestedScheduleId !== $markedScheduleId
-        && $normalized === (string) $existing['mark_time'] && $locationId === (int) $existing['location_id']) return;
+        && $normalized === (string) $existing['mark_time'] && $locationId === (int) $existing['location_id']) return (int) $existing['id'];
     if ($existing && $projectProvided && (int) ($existing['project_id'] ?? 0) !== $projectId
         && $normalized === (string) $existing['mark_time'] && $locationId === (int) $existing['location_id']
-        && $status === (string) $existing['final_status']) return;
+        && $status === (string) $existing['final_status']) return (int) $existing['id'];
     if ($sameDay && !$existing && !($type === 'salida' && $allowTodayExit)) {
         throw new DomainException('La marcación de ' . $type . ' aún no existe. Para registrarla, use Marcación administrativa de hoy.');
     }
@@ -217,7 +251,7 @@ $saveMark = static function (string $type, string $time, int $locationId) use ($
         if ($markedAt < $markDate . ' ' . $firstEntryTime) throw new DomainException('La salida no puede ser anterior a la entrada.');
     }
     if ($existing && $type === 'entrada' && $sameDay && $normalized === (string) $existing['mark_time']
-        && $locationId === (int) $existing['location_id'] && $status === (string) $existing['final_status']) return;
+        && $locationId === (int) $existing['location_id'] && $status === (string) $existing['final_status']) return (int) $existing['id'];
     $note = 'Corrección manual por ' . $actorName . ': ' . $reason;
     if ($existing) {
         $markId = (int) $existing['id'];
@@ -237,18 +271,38 @@ $saveMark = static function (string $type, string $time, int $locationId) use ($
         (attendance_mark_id,worker_id,mark_date,mark_type,previous_time,new_time,previous_location_id,new_location_id,previous_status,new_status,reason,adjusted_by_user_id)
         VALUES (:mark,:worker,:date,:type,:previous,:new_time,:previous_location,:new_location,:previous_status,:new_status,:reason,:user)');
     $audit->execute(['mark' => $markId, 'worker' => $workerId, 'date' => $markDate, 'type' => $type, 'previous' => $previous, 'new_time' => $normalized, 'previous_location' => $existing['location_id'] ?? null, 'new_location' => $locationId, 'previous_status' => $existing['final_status'] ?? null, 'new_status' => $status, 'reason' => $reason, 'user' => $actorId]);
+    return $markId;
 };
 
 try {
     $pdo->beginTransaction();
-    attendance_report_reopen_for_correction($pdo, $workerId, $markDate, $markDate, $reason, $actorId);
+    $pdo->prepare('SELECT id FROM workers WHERE id=? FOR UPDATE')->execute([$workerId]);
+    $reopenUntil = $affectedEndDate($pdo, $workerId, $markDate, $exitMarkDate ?? '');
+    attendance_report_reopen_for_correction($pdo, $workerId, $markDate, $reopenUntil, $reason, $actorId);
     $clearOverride = $pdo->prepare('DELETE FROM attendance_manual_day_overrides WHERE worker_id=:worker AND mark_date=:date');
     $clearOverride->execute(['worker' => $workerId, 'date' => $markDate]);
-    if ($entryTime !== '') $saveMark('entrada', $entryTime, $entryLocationId);
-    if ($exitTime !== '') $saveMark('salida', $exitTime, $exitLocationId);
+    $entrySavedId = $entryTime !== '' ? $saveMark('entrada', $entryTime, $entryLocationId) : $selectedEntryMarkId;
+    $exitSavedId = $exitTime !== '' ? $saveMark('salida', $exitTime, $exitLocationId) : $selectedExitMarkId;
+    if ($selectedEntryMarkId && $selectedExitMarkId && attendance_segments_schema_available($pdo)) {
+        $link = $pdo->prepare('SELECT entry_mark_id FROM attendance_work_segment_marks WHERE mark_id=?');
+        $link->execute([$selectedExitMarkId]);
+        $linkedRoot = (int) $link->fetchColumn();
+        if ($linkedRoot && $linkedRoot !== $selectedEntryMarkId) {
+            throw new DomainException('La entrada y la salida seleccionadas pertenecen a tramos distintos.');
+        }
+    }
+    if (attendance_segments_schema_available($pdo) && $entrySavedId && $exitSavedId) {
+        $link = $pdo->prepare('SELECT entry_mark_id FROM attendance_work_segment_marks WHERE mark_id=?');
+        $link->execute([$entrySavedId]);
+        if (!$link->fetchColumn()) attendance_segments_attach($pdo, $entrySavedId, 'entry', null, !$sameDay);
+        $link->execute([$exitSavedId]);
+        if (!$link->fetchColumn()) attendance_segments_attach($pdo, $exitSavedId, 'exit', $entrySavedId, !$sameDay);
+    }
     if ($requestedScheduleId) {
-        $marksStmt = $pdo->prepare('SELECT id, mark_type, mark_time, location_id, location_status, schedule_id, final_status FROM attendance_marks WHERE worker_id=:worker AND mark_date=:date FOR UPDATE');
-        $marksStmt->execute(['worker' => $workerId, 'date' => $markDate]);
+        $pairFilter = $selectedEntryMarkId && attendance_segments_schema_available($pdo)
+            ? ' AND EXISTS (SELECT 1 FROM attendance_work_segment_marks link WHERE link.mark_id=attendance_marks.id AND link.entry_mark_id=:pair)' : '';
+        $marksStmt = $pdo->prepare('SELECT id, mark_type, mark_time, location_id, location_status, schedule_id, final_status FROM attendance_marks WHERE worker_id=:worker AND mark_date=:date' . $pairFilter . ' FOR UPDATE');
+        $marksStmt->execute(['worker' => $workerId, 'date' => $markDate] + ($pairFilter ? ['pair' => $selectedEntryMarkId] : []));
         $updateSchedule = $pdo->prepare('UPDATE attendance_marks SET schedule_id=:schedule, marked_at=:marked_at, schedule_status=:schedule_status, final_status=:final_status WHERE id=:id');
         $auditSchedule = $pdo->prepare('INSERT INTO attendance_manual_adjustments
             (attendance_mark_id,worker_id,mark_date,mark_type,previous_time,new_time,previous_location_id,new_location_id,previous_status,new_status,reason,adjusted_by_user_id)
@@ -283,8 +337,10 @@ try {
         }
     }
     if ($projectProvided) {
-        $projectMarks = $pdo->prepare('SELECT id, mark_type, mark_time, location_id, project_id, final_status FROM attendance_marks WHERE worker_id=:worker AND mark_date=:date FOR UPDATE');
-        $projectMarks->execute(['worker' => $workerId, 'date' => $markDate]);
+        $pairFilter = $selectedEntryMarkId && attendance_segments_schema_available($pdo)
+            ? ' AND EXISTS (SELECT 1 FROM attendance_work_segment_marks link WHERE link.mark_id=attendance_marks.id AND link.entry_mark_id=:pair)' : '';
+        $projectMarks = $pdo->prepare('SELECT id, mark_type, mark_time, location_id, project_id, final_status FROM attendance_marks WHERE worker_id=:worker AND mark_date=:date' . $pairFilter . ' FOR UPDATE');
+        $projectMarks->execute(['worker' => $workerId, 'date' => $markDate] + ($pairFilter ? ['pair' => $selectedEntryMarkId] : []));
         $marks = $projectMarks->fetchAll();
         if (!$marks) throw new DomainException('No hay marcaciones registradas para cambiar el proyecto de esta fecha.');
         $updateProject = $pdo->prepare('UPDATE attendance_marks SET project_id=:project WHERE id=:id');
@@ -337,6 +393,7 @@ try {
             'enabled' => (int) $holidayDoubleEnabled, 'actor' => $actorId]);
     }
     if ($requestedLaborRegime !== '') attendance_labor_regime_correct($pdo, $workerId, $markDate, $requestedLaborRegime, $laborReason, $actorId);
+    attendance_segments_assert_chronology($pdo, $workerId, $markDate);
     $pdo->commit();
     manual_response(['ok' => true, 'message' => $attendanceResult === 'feriado'
         ? 'El feriado y sus marcaciones fueron guardados y auditados correctamente.'

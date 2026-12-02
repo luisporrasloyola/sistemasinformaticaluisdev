@@ -526,6 +526,7 @@ function initAttendanceMatrixDetail() {
     const laborRegimeReason = document.getElementById('matrixLaborReason');
     let manualInitialSnapshot = '';
     let pendingRegimeChange = null;
+    let pairRequestSequence = 0;
     const manualSnapshot = () => Array.from(document.querySelectorAll('#attendanceManualCorrectionForm input, #attendanceManualCorrectionForm select, #attendanceManualCorrectionForm textarea'))
         .filter((control) => !['worker_id', 'mark_date'].includes(control.name) && control.id !== 'matrixDayType')
         .map((control) => [control.id || control.name, control.value, control.checked, control.disabled]);
@@ -546,6 +547,10 @@ function initAttendanceMatrixDetail() {
         manualDate: document.getElementById('matrixManualDate'),
         manualEntry: document.getElementById('matrixManualEntry'),
         manualExit: document.getElementById('matrixManualExit'),
+        manualPairWrap: document.getElementById('matrixManualPairWrap'),
+        manualPair: document.getElementById('matrixManualPair'),
+        manualEntryMarkId: document.getElementById('matrixManualEntryMarkId'),
+        manualExitMarkId: document.getElementById('matrixManualExitMarkId'),
         manualSchedule: document.getElementById('matrixManualSchedule'),
         manualScheduleSelect: document.getElementById('matrixManualScheduleSelect'),
         manualScheduleEditor: document.getElementById('matrixManualScheduleEditor'),
@@ -575,6 +580,7 @@ function initAttendanceMatrixDetail() {
         manualLocked: document.getElementById('matrixManualLocked'),
         manualLockedMessage: document.getElementById('matrixManualLockedMessage'),
         adminMarkOpen: document.getElementById('matrixAdminMarkOpen'),
+        addSegmentOpen: document.getElementById('matrixAddSegmentOpen'),
         permitExitEdit: document.getElementById('matrixPermitExitEdit'),
         allowTodayExit: document.getElementById('matrixAllowTodayExit')
     };
@@ -626,12 +632,14 @@ function initAttendanceMatrixDetail() {
             fields.adminMarkOpen.disabled = true;
             try {
                 const locationField = document.getElementById('adminMarkLocation');
-                const hasEntry = cell.dataset.entry && cell.dataset.entry !== '-';
-                const hasExit = cell.dataset.exit && cell.dataset.exit !== '-';
+                const contextResponse = await fetch(`${window.APP_URL}/servicios/control_personal/contexto_marcacion.php?worker_id=${encodeURIComponent(cell.dataset.workerId || '')}`, { cache: 'no-store' });
+                const context = await contextResponse.json();
+                if (!contextResponse.ok || !context.ok) throw new Error(context.message || 'No se pudo consultar el estado de la jornada.');
+                const hasOpen = !!context.has_open_segment;
                 const typeField = document.getElementById('adminMarkType');
-                typeField.querySelector('[value="entrada"]').disabled = hasEntry;
-                typeField.querySelector('[value="salida"]').disabled = !hasEntry || hasExit;
-                typeField.value = hasEntry ? 'salida' : 'entrada';
+                typeField.querySelector('[value="entrada"]').disabled = hasOpen;
+                typeField.querySelector('[value="salida"]').disabled = !hasOpen;
+                typeField.value = hasOpen ? 'salida' : 'entrada';
                 document.getElementById('adminMarkWorkerId').value = cell.dataset.workerId || '';
                 const locationsResponse = await fetch(`${window.APP_URL}/servicios/control_personal/listar_lugares_marcacion_trabajador.php?worker_id=${encodeURIComponent(cell.dataset.workerId || '')}`);
                 const locationsData = await locationsResponse.json();
@@ -646,20 +654,18 @@ function initAttendanceMatrixDetail() {
                 document.getElementById('adminMarkWorkerLabel').textContent = `${cell.dataset.worker || ''} · ${cell.dataset.date || ''}`;
                 document.getElementById('adminMarkClosedReportWarning')?.classList.toggle('d-none', cell.dataset.reportSigned !== '1');
                 document.getElementById('adminMarkTime').value = new Date().toTimeString().slice(0, 5);
-                document.getElementById('adminMarkSchedule').value = hasEntry ? (cell.dataset.entryScheduleId || cell.dataset.scheduleId || '') : (cell.dataset.scheduleId || '');
-                const suggestedLocationId = hasEntry ? (cell.dataset.exitLocationId || '') : (cell.dataset.entryLocationId || '');
+                document.getElementById('adminMarkSchedule').value = context.defaults?.schedule_id || cell.dataset.scheduleId || '';
+                const suggestedLocationId = String(context.defaults?.location_id || '');
                 locationField.value = allowedLocationIds.has(suggestedLocationId) ? suggestedLocationId : '';
                 const assignmentProjectId = cell.dataset.assigned === '1' ? (cell.dataset.assignmentProjectId || '') : '';
-                document.getElementById('adminMarkProject').value = hasEntry
-                    ? (cell.dataset.entryProjectId || assignmentProjectId)
-                    : assignmentProjectId;
+                document.getElementById('adminMarkProject').value = context.defaults?.project_id || assignmentProjectId;
                 document.getElementById('adminMarkReason').value = '';
                 adminLaborRegime.value = cell.dataset.laborRegime === '21x7' ? '21x7' : 'regular';
                 adminLaborReason.value = '';
                 syncAdminLaborRegime();
                 adminMarkForm.querySelector('[name="attendance_result"][value="puntual"]').checked = true;
                 syncAdminMarkResult();
-                document.getElementById('adminMarkStatus').innerHTML = `<span class="badge ${hasEntry ? 'text-bg-success' : 'text-bg-secondary'}">${hasEntry ? 'Entrada registrada' : 'Sin marcación de entrada'}</span><span class="badge ${hasExit ? 'text-bg-success' : 'text-bg-secondary'}">${hasExit ? 'Salida registrada' : 'Salida no registrada'}</span>`;
+                document.getElementById('adminMarkStatus').innerHTML = `<span class="badge ${hasOpen ? 'text-bg-primary' : 'text-bg-secondary'}">${hasOpen ? 'Tramo abierto' : 'Puede iniciar otro tramo'}</span><span class="badge text-bg-light">${Number(context.completed_segments || 0)} tramo(s) cerrados</span>`;
                 modalElement.addEventListener('hidden.bs.modal', () => bootstrap.Modal.getOrCreateInstance(adminMarkModalElement).show(), { once: true });
                 modal.hide();
             } catch (error) {
@@ -695,6 +701,44 @@ function initAttendanceMatrixDetail() {
             }
         });
     }
+
+    const addSegmentElement = document.getElementById('attendanceAddSegmentModal');
+    const addSegmentForm = document.getElementById('attendanceAddSegmentForm');
+    const addSegmentModal = addSegmentElement ? bootstrap.Modal.getOrCreateInstance(addSegmentElement) : null;
+    fields.addSegmentOpen?.addEventListener('click', () => {
+        const cell = fields.addSegmentOpen._selectedCell;
+        if (!cell || !addSegmentForm || !addSegmentModal) return;
+        addSegmentForm.reset();
+        document.getElementById('addSegmentWorkerId').value = cell.dataset.workerId || '';
+        document.getElementById('addSegmentWorkDate').value = cell.dataset.dateIso || '';
+        document.getElementById('addSegmentWorkerLabel').textContent = `${cell.dataset.worker || ''} · ${cell.dataset.date || ''}`;
+        document.getElementById('addSegmentSchedule').value = cell.dataset.markedScheduleId || cell.dataset.scheduleId || '';
+        document.getElementById('addSegmentEntryLocation').value = cell.dataset.entryLocationId || '';
+        document.getElementById('addSegmentExitLocation').value = cell.dataset.exitLocationId || '';
+        document.getElementById('addSegmentProject').value = cell.dataset.markedProjectId || '';
+        document.getElementById('addSegmentClosedReportWarning')?.classList.toggle('d-none', cell.dataset.reportSigned !== '1');
+        modalElement.addEventListener('hidden.bs.modal', () => addSegmentModal.show(), { once: true });
+        modal.hide();
+    });
+    addSegmentForm?.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (!addSegmentForm.reportValidity()) return;
+        const button = addSegmentForm.querySelector('button[type="submit"]');
+        const body = new FormData(addSegmentForm);
+        body.append('csrf_token', csrf);
+        button.disabled = true;
+        try {
+            const response = await fetch(`${window.APP_URL}/servicios/control_personal/agregar_tramo_manual.php`, { method: 'POST', body });
+            const data = await response.json();
+            if (!response.ok || !data.ok) throw new Error(data.message || 'No se pudo registrar el nuevo tramo.');
+            localStorage.setItem('attendance-marks-updated-at', String(Date.now()));
+            await Swal.fire('Tramo registrado', data.message, 'success');
+            window.location.reload();
+        } catch (error) {
+            Swal.fire('No se pudo registrar', error.message || 'Inténtelo nuevamente.', 'warning');
+            button.disabled = false;
+        }
+    });
 
     const syncManualLocationRequirements = () => {
         const absent = fields.manualResultAbsent?.checked;
@@ -809,6 +853,52 @@ function initAttendanceMatrixDetail() {
         if (!cell) return;
         setScheduleEditing(fields.manualScheduleSelect.disabled, cell);
     });
+    const loadCorrectionPairs = async (cell) => {
+        const requestId = ++pairRequestSequence;
+        fields.manualEntryMarkId.value = '';
+        fields.manualExitMarkId.value = '';
+        fields.manualPairWrap.classList.add('d-none');
+        fields.manualPair.replaceChildren();
+        if (cell.dataset.manualEnabled !== '1') return;
+        try {
+            const url = `${window.APP_URL}/servicios/control_personal/listar_tramos_correccion.php?worker_id=${encodeURIComponent(cell.dataset.workerId)}&mark_date=${encodeURIComponent(cell.dataset.dateIso)}`;
+            const response = await fetch(url, { cache: 'no-store' });
+            const data = await response.json();
+            if (!response.ok || !data.ok) throw new Error(data.message || 'No se pudieron cargar los tramos.');
+            if (requestId !== pairRequestSequence) return;
+            const pairs = data.pairs || [];
+            if (!pairs.length) { manualInitialSnapshot = JSON.stringify(manualSnapshot()); return; }
+            pairs.forEach((pair, index) => fields.manualPair.add(new Option(
+                `Tramo ${index + 1}: ${pair.entry_time} → ${pair.exit_time || 'sin salida'}${pair.exit_next_day ? ' (día siguiente)' : ''}`,
+                String(index))));
+            fields.manualPairWrap.classList.toggle('d-none', pairs.length < 2);
+            const applyPair = () => {
+                const pair = pairs[Number(fields.manualPair.value)] || pairs[0];
+                fields.manualEntryMarkId.value = String(pair.entry_mark_id);
+                fields.manualExitMarkId.value = pair.exit_mark_id ? String(pair.exit_mark_id) : '';
+                fields.manualEntry.value = pair.entry_time || '';
+                fields.manualExit.value = pair.exit_time || '';
+                fields.manualEntryLocation.value = String(pair.entry_location_id || '');
+                fields.manualExitLocation.value = String(pair.exit_location_id || '');
+                if (fields.manualScheduleSelect && fields.manualScheduleSelect.disabled) {
+                    fields.manualScheduleSelect.value = String(pair.schedule_id || '');
+                }
+                [fields.manualEntryLocation, fields.manualExitLocation].forEach((select) => {
+                    if (window.jQuery && jQuery.fn.select2 && jQuery(select).hasClass('select2-hidden-accessible')) jQuery(select).trigger('change.select2');
+                });
+                syncManualLocationRequirements();
+                manualInitialSnapshot = JSON.stringify(manualSnapshot());
+            };
+            fields.manualPair.onchange = applyPair;
+            applyPair();
+        } catch (error) {
+            if (requestId === pairRequestSequence) {
+                fields.manualPairWrap.classList.remove('d-none');
+                fields.manualPair.replaceChildren(new Option('No se pudieron cargar los tramos; actualice la página', ''));
+                fields.manualPair.disabled = true;
+            }
+        }
+    };
     const openDetail = (cell) => {
         document.getElementById('matrixClosedReportWarning')?.classList.toggle('d-none', cell.dataset.reportSigned !== '1');
         if (laborRegimeForm) {
@@ -903,9 +993,15 @@ function initAttendanceMatrixDetail() {
         const manualAllowed = cell.dataset.manualEnabled === '1';
         if (manualForm) manualForm.classList.toggle('d-none', !manualAllowed);
         fields.permitExitEdit?.classList.toggle('d-none', !(manualAllowed && cell.dataset.manualLock === 'today' && cell.dataset.entry !== '-'));
+        fields.adminMarkOpen?.classList.toggle('d-none', cell.dataset.manualLock !== 'today');
+        if (fields.addSegmentOpen) {
+            fields.addSegmentOpen._selectedCell = cell;
+            fields.addSegmentOpen.classList.toggle('d-none', !manualAllowed
+                || !cell.dataset.entry || cell.dataset.entry === '-'
+                || !cell.dataset.exit || cell.dataset.exit === '-');
+        }
         if (fields.manualLocked) {
             fields.manualLocked.classList.toggle('d-none', manualAllowed);
-            fields.adminMarkOpen?.classList.toggle('d-none', cell.dataset.manualLock !== 'today' || cell.dataset.exit !== '-');
             if (!manualAllowed && fields.manualLockedMessage) {
                 fields.manualLockedMessage.textContent = cell.dataset.manualLock === 'future'
                     ? 'No se pueden registrar correcciones en fechas futuras.'
@@ -922,6 +1018,10 @@ function initAttendanceMatrixDetail() {
 
         manualInitialSnapshot = JSON.stringify(manualSnapshot());
         modal.show();
+        if (fields.manualPair) {
+            fields.manualPair.disabled = false;
+            loadCorrectionPairs(cell);
+        }
     };
 
     const chooseManualAttendance = (isAbsent) => {

@@ -45,6 +45,9 @@ function initQuickAttendanceMarking() {
     let currentMarker = null;
     let editingSelection = true;
     let marksPage = 1;
+    let marking = false;
+    let stateLoading = false;
+    let stateRequestSequence = 0;
 
     const selectElements = [location, schedule, project];
     const searchableSelects = new Map();
@@ -194,7 +197,7 @@ function initQuickAttendanceMarking() {
     }
     function syncCurrentLocationOption() {
         Array.from(location.options).forEach((option) => { option.disabled = false; });
-        if (state?.has_entry === true && state?.has_exit !== true) {
+        if (state?.has_open_segment === true && editingSelection) {
             const lastEntry = [...(state.marks || [])].reverse().find((mark) => mark.mark_type === 'entrada');
             const currentOption = lastEntry
                 ? Array.from(location.options).find((option) => Number(option.value) === Number(lastEntry.location_id))
@@ -214,37 +217,49 @@ function initQuickAttendanceMarking() {
         const complete = !!locationValue && !!scheduleValue && !!projectValue && (!requiresWorkerSelection || !!workerValue);
         const noAuthorizedLocations = !!workerValue && !locationsLoading && allowedLocationCount === 0;
         const closed = state?.has_exit === true;
-        const started = state?.has_entry === true;
-        const selectionLocked = started && !editingSelection && !closed;
+        const started = state?.has_open_segment === true;
+        const selectionLocked = started && !editingSelection;
+        const busy = marking || stateLoading;
+        const unavailable = busy || !state?.state_token || !!state?.state_problem;
 
         selectElements.forEach((select) => {
-            select.disabled = selectionLocked || closed || (select === location && (locationsLoading || noAuthorizedLocations));
+            select.disabled = busy || selectionLocked || (select === location && (locationsLoading || noAuthorizedLocations));
         });
-        if (laborRegime) laborRegime.disabled = started || closed;
+        if (worker.tagName === 'SELECT') {
+            worker.disabled = marking;
+            if (window.jQuery) window.jQuery(worker).prop('disabled', marking).trigger('change.select2');
+        }
+        if (laborRegime) laborRegime.disabled = busy || !!state?.regime_locked;
         searchableSelects.forEach((searchable, select) => {
-            searchable.prop('disabled', selectionLocked || closed || (select === location && (locationsLoading || noAuthorizedLocations))).trigger('change.select2');
+            searchable.prop('disabled', busy || selectionLocked || (select === location && (locationsLoading || noAuthorizedLocations))).trigger('change.select2');
         });
-        entryButton.classList.toggle('d-none', selectionLocked || closed);
+        entryButton.classList.toggle('d-none', selectionLocked);
         changeSelectionButton.classList.toggle('d-none', !selectionLocked);
-        entryButton.disabled = !complete || closed || selectionLocked;
-        changeSelectionButton.disabled = closed;
-        exitButton.disabled = !complete || !started || closed;
+        entryButton.disabled = unavailable || !complete || selectionLocked;
+        changeSelectionButton.disabled = unavailable;
+        exitButton.disabled = unavailable || !complete || !started || editingSelection;
 
         statusPanel.innerHTML = noAuthorizedLocations
             ? '<span class="badge text-bg-warning text-dark">Sin lugares autorizados</span>'
             : [
-                `<span class="badge ${started ? 'text-bg-primary' : 'text-bg-secondary'}">${started ? 'Marcación registrada' : 'Sin marcación de entrada'}</span>`,
+                `<span class="badge ${started ? 'text-bg-primary' : 'text-bg-secondary'}">${started ? 'Entrada abierta' : (closed ? 'Tramo cerrado' : 'Sin marcación de entrada')}</span>`,
                 `<span class="badge ${closed ? 'text-bg-primary' : 'text-bg-secondary'}">${closed ? 'Salida registrada' : 'Salida no registrada'}</span>`
             ].join('');
 
-        if (locationsLoading) {
+        if (marking) {
+            help.textContent = 'Registrando marcación...';
+        } else if (stateLoading || locationsLoading) {
             help.textContent = 'Cargando lugares autorizados...';
+        } else if (state?.state_problem) {
+            help.textContent = state.state_problem;
         } else if (noAuthorizedLocations) {
             help.textContent = 'No tiene lugares de marcación habilitados. Comuníquese con el administrador.';
-        } else if (closed) {
-            help.textContent = 'Jornada finalizada. La salida ya fue registrada.';
+        } else if (!state?.state_token) {
+            help.textContent = 'Seleccione un trabajador o actualice la página para consultar sus marcaciones.';
+        } else if (closed && !started) {
+            help.textContent = 'Salida registrada. Puede registrar otra entrada cuando vuelva a trabajar.';
         } else if (selectionLocked) {
-            help.textContent = 'Puede finalizar su jornada o cambiar de lugar y proyecto para registrar otra marcación.';
+            help.textContent = 'Puede marcar salida o cambiar de lugar y cliente dentro del mismo tramo.';
         } else if (complete) {
             help.textContent = started ? 'Revise las nuevas opciones y registre su marcación.' : 'Revise las opciones y registre su primera marcación.';
         } else {
@@ -320,7 +335,7 @@ function initQuickAttendanceMarking() {
                     ? journeyMarks.map((mark) => `<tr>
                         <td>${quickEscapeHtml(mark.date)}</td>
                         <td>${quickEscapeHtml(mark.time || '-')}</td>
-                        <td class="fw-semibold ${mark.type === 'Entrada' ? 'text-success' : 'text-primary'}">${mark.type}${mark.administrative ? '<small class="d-block text-primary">Administrativa</small>' : ''}</td>
+                        <td class="fw-semibold ${mark.type === 'Entrada' ? 'text-success' : 'text-primary'}">${mark.type}${mark.pair_number ? `<small class="d-block text-muted">Tramo ${Number(mark.pair_number)}</small>` : ''}${mark.administrative ? '<small class="d-block text-primary">Administrativa</small>' : ''}</td>
                         <td>${quickEscapeHtml(mark.worker || '-')}</td>
                         <td>${quickEscapeHtml(mark.location || '-')}</td>
                         <td>${quickEscapeHtml(mark.project || '-')}</td>
@@ -337,6 +352,10 @@ function initQuickAttendanceMarking() {
         }
     }
     async function loadState(resetSelections=false) {
+        const sequence = ++stateRequestSequence;
+        stateLoading = true;
+        renderStatus();
+        try {
         if (resetSelections) {
             selectElements.forEach((item) => setSelect(item, ''));
             if (laborRegime) laborRegime.value = 'regular';
@@ -364,10 +383,10 @@ function initQuickAttendanceMarking() {
             renderStatus();
             return Swal.fire('No se pudieron cargar los lugares', error.message || 'Actualice la página e inténtelo nuevamente.', 'warning');
         }
-        if (selectedWorkerValue() !== requestedWorkerId) return;
+        if (selectedWorkerValue() !== requestedWorkerId || sequence !== stateRequestSequence) return;
         const response = await fetch(`${quickBaseUrl}/servicios/control_personal/contexto_marcacion.php?worker_id=${encodeURIComponent(requestedWorkerId)}&_=${Date.now()}`, { cache: 'no-store' });
         const data = await response.json();
-        if (selectedWorkerValue() !== requestedWorkerId) return;
+        if (selectedWorkerValue() !== requestedWorkerId || sequence !== stateRequestSequence) return;
         if (!data.ok) {
             state = null;
             renderStatus();
@@ -379,8 +398,13 @@ function initQuickAttendanceMarking() {
         if (laborCycleHint) laborCycleHint.textContent = data.labor_cycle_code
             ? `Continúas en el régimen 21×7. Hoy corresponde ${data.labor_cycle_code}${data.labor_cycle_code.startsWith('D') ? ' (descanso; si marcas, se contabilizará)' : ''}.`
             : '';
-        editingSelection = !data.has_entry && !data.has_exit;
+        editingSelection = !data.has_open_segment;
         const defaults = data.defaults || {};
+        if (data.has_open_segment) {
+            setSelect(location, defaults.location_id);
+            setSelect(schedule, defaults.schedule_id);
+            setSelect(project, defaults.project_id);
+        }
         if (!selectValue(location) && Number(defaults.location_id) > 0 && Array.from(location.options).some((option) => Number(option.value) === Number(defaults.location_id))) setSelect(location, defaults.location_id);
         if (!selectValue(schedule) && Number(defaults.schedule_id) > 0) setSelect(schedule, defaults.schedule_id);
         if (!selectValue(project) && Number(defaults.project_id) > 0) setSelect(project, defaults.project_id);
@@ -388,6 +412,16 @@ function initQuickAttendanceMarking() {
         renderStatus();
         updateMap();
         loadRecent();
+        } catch (error) {
+            if (sequence !== stateRequestSequence) return;
+            state = null;
+            await Swal.fire('No se pudo consultar la jornada', error.message || 'Actualice la página.', 'warning');
+        } finally {
+            if (sequence === stateRequestSequence) {
+                stateLoading = false;
+                renderStatus();
+            }
+        }
     }
     async function cameraPhoto() {
         if(!window.isSecureContext)throw new Error('La cámara y el GPS requieren una conexión HTTPS segura.');
@@ -411,14 +445,22 @@ function initQuickAttendanceMarking() {
     }
     function gps() { return new Promise((resolve,reject)=>navigator.geolocation?navigator.geolocation.getCurrentPosition(resolve,()=>reject(new Error('No se pudo obtener la ubicación GPS. Verifique los permisos.')),{enableHighAccuracy:true,timeout:20000,maximumAge:0}):reject(new Error('Este dispositivo no admite GPS.'))); }
     async function mark(type) {
+        if (marking || stateLoading || !state?.state_token || state.state_problem) return;
         const locationValue=selectValue(location),scheduleValue=selectValue(schedule),projectValue=selectValue(project);
         if(!locationValue||!scheduleValue||!projectValue)return Swal.fire('Datos incompletos','Seleccione lugar de marcación, horario y proyecto.','info');
-        if(type==='salida'){const answer=await Swal.fire({icon:'question',title:'¿Registrar salida?',text:'Al confirmar, finalizará su jornada de hoy y ya no podrá registrar otros lugares o proyectos.',showCancelButton:true,confirmButtonText:'Sí, marcar salida',cancelButtonText:'Cancelar',reverseButtons:true});if(!answer.isConfirmed)return;}
-        const button=type==='entrada'?entryButton:exitButton;const original=button.innerHTML;button.disabled=true;button.innerHTML='<i class="fa-solid fa-spinner fa-spin me-2"></i>Registrando...';
-        try { const [position,photo]=await Promise.all([gps(),cameraPhoto()]);const place=selectedLocation();if(map&&place){const current=[position.coords.latitude,position.coords.longitude];if(!currentMarker)currentMarker=L.marker(current).addTo(map);else currentMarker.setLatLng(current);map.fitBounds(L.latLngBounds([[place.latitude,place.longitude],current]).pad(.3));}
-            const body=new FormData();body.append('csrf_token',quickCsrf);body.append('worker_id',selectedWorkerValue());body.append('mark_type',type);body.append('location_id',locationValue);body.append('schedule_id',scheduleValue);body.append('project_id',projectValue);body.append('labor_regime',laborRegime?.value || 'regular');body.append('latitude',position.coords.latitude);body.append('longitude',position.coords.longitude);body.append('accuracy',position.coords.accuracy);body.append('photo_data',photo);body.append('observations','');
-            const response=await fetch(`${quickBaseUrl}/servicios/control_personal/registrar_marcacion.php`,{method:'POST',body});const data=await response.json();if(!data.ok)throw new Error(data.message||'No se pudo registrar la marcación.');stopCamera();state={...(state||{}),has_entry:true,has_exit:type==='salida'};editingSelection=false;marksPage=1;renderStatus();await Swal.fire('Marcación registrada',data.message,'success');if(type==='salida')await loadRecent();else await loadState(false);
-        } catch(error){Swal.fire('No se pudo registrar',error.message||String(error),'warning');} finally {stopCamera();button.innerHTML=original;renderStatus();}
+        const eventKind = type === 'salida' ? 'exit' : (state.has_open_segment ? 'movement' : 'entry');
+        if ((eventKind === 'exit' && (!state.has_open_segment || editingSelection)) || (eventKind === 'movement' && !editingSelection)) return;
+        const snapshot = { worker: selectedWorkerValue(), token: state.state_token, entry: state.open_entry_mark_id || '', regime: laborRegime?.value || 'regular' };
+        marking = true;
+        renderStatus();
+        const button=type==='entrada'?entryButton:exitButton;const original=button.innerHTML;
+        try {
+        if(type==='salida'){const answer=await Swal.fire({icon:'question',title:'¿Registrar salida?',text:'Cerrará este tramo de trabajo. Podrá registrar otra entrada cuando vuelva a trabajar.',showCancelButton:true,confirmButtonText:'Sí, marcar salida',cancelButtonText:'Cancelar',reverseButtons:true});if(!answer.isConfirmed)return;}
+        button.innerHTML='<i class="fa-solid fa-spinner fa-spin me-2"></i>Registrando...';
+        const results=await Promise.allSettled([gps(),cameraPhoto()]);const failure=results.find(result=>result.status==='rejected');if(failure)throw failure.reason;const [position,photo]=results.map(result=>result.value);const place=selectedLocation();if(map&&place){const current=[position.coords.latitude,position.coords.longitude];if(!currentMarker)currentMarker=L.marker(current).addTo(map);else currentMarker.setLatLng(current);map.fitBounds(L.latLngBounds([[place.latitude,place.longitude],current]).pad(.3));}
+            const body=new FormData();body.append('csrf_token',quickCsrf);body.append('worker_id',snapshot.worker);body.append('mark_type',type);body.append('event_kind',eventKind);body.append('state_token',snapshot.token);body.append('entry_mark_id',snapshot.entry);body.append('location_id',locationValue);body.append('schedule_id',scheduleValue);body.append('project_id',projectValue);body.append('labor_regime',snapshot.regime);body.append('latitude',position.coords.latitude);body.append('longitude',position.coords.longitude);body.append('accuracy',position.coords.accuracy);body.append('photo_data',photo);body.append('observations','');
+            const response=await fetch(`${quickBaseUrl}/servicios/control_personal/registrar_marcacion.php`,{method:'POST',body});const data=await response.json();if(!data.ok)throw new Error(data.message||'No se pudo registrar la marcación.');stopCamera();marksPage=1;await loadState(false);await Swal.fire('Marcación registrada',data.message,'success');
+        } catch(error){await loadState(false);await Swal.fire('No se pudo registrar',error.message||String(error),'warning');} finally {stopCamera();button.innerHTML=original;marking=false;renderStatus();}
     }
     function handlePaginationClick(event) {
         const button = event.target.closest('button[data-page-type][data-page]');
@@ -431,6 +473,7 @@ function initQuickAttendanceMarking() {
     worker.addEventListener('change',()=>{ activeWorkerId=String(worker.value||'').trim(); marksPage=1; loadState(true); });
     selectElements.forEach(select=>select.addEventListener('change',()=>{selectedValues.set(select,String(select.value||''));renderStatus();if(select===location)updateMap();}));
     changeSelectionButton.addEventListener('click',()=>{
+        if (marking || stateLoading || !state?.has_open_segment) return;
         editingSelection = true;
         setSelect(location, '');
         syncCurrentLocationOption();

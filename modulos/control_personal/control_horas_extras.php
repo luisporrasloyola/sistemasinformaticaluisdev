@@ -62,19 +62,37 @@ $totalWorkers = (int) $countStmt->fetchColumn();
 $summary = ['day_marks' => 0, 'marked' => 0, 'rectified' => 0, 'unmarked' => 0];
 if ($totalWorkers > 0) {
     $workerScope = $whereParts ? ' AND ' . implode(' AND ', $whereParts) : '';
+    $segmentSummaryAvailable = (bool) db()->query("SELECT 1 FROM information_schema.TABLES
+        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='attendance_work_segments' LIMIT 1")->fetchColumn();
+    $segmentUnion = $segmentSummaryAvailable ? " UNION ALL
+        SELECT s.worker_id, DATE(x.marked_at) AS mark_date,
+            CASE WHEN e.location_status='registro_administrativo'
+                OR x.location_status='registro_administrativo' THEN 1 ELSE 0 END AS is_rectified
+        FROM attendance_work_segments s
+        JOIN attendance_marks e ON e.id=s.entry_mark_id
+        JOIN attendance_marks x ON x.id=s.exit_mark_id
+        JOIN workers w ON w.id=s.worker_id
+        WHERE s.work_date BETWEEN ? AND ? AND x.marked_at >= ? AND x.marked_at < ?
+          AND s.work_date < DATE(x.marked_at) AND TIME(x.marked_at) <> '00:00:00'{$workerScope}" : '';
     $summaryStmt = db()->prepare("SELECT
             COALESCE(SUM(CASE WHEN marks.mark_date = ? THEN 1 ELSE 0 END), 0) AS day_marks,
             COALESCE(SUM(CASE WHEN marks.is_rectified = 0 THEN 1 ELSE 0 END), 0) AS marked,
             COALESCE(SUM(CASE WHEN marks.is_rectified = 1 THEN 1 ELSE 0 END), 0) AS rectified
         FROM (
-            SELECT am.worker_id, am.mark_date,
-                MAX(CASE WHEN am.location_status = 'registro_administrativo' THEN 1 ELSE 0 END) AS is_rectified
-            FROM attendance_marks am
-            INNER JOIN workers w ON w.id = am.worker_id
-            WHERE am.mark_date BETWEEN ? AND ?{$workerScope}
-            GROUP BY am.worker_id, am.mark_date
+            SELECT events.worker_id,events.mark_date,MAX(events.is_rectified) AS is_rectified
+            FROM (
+                SELECT am.worker_id,am.mark_date,
+                    CASE WHEN am.location_status='registro_administrativo' THEN 1 ELSE 0 END AS is_rectified
+                FROM attendance_marks am JOIN workers w ON w.id=am.worker_id
+                WHERE am.mark_date BETWEEN ? AND ?{$workerScope}
+                {$segmentUnion}
+            ) events GROUP BY events.worker_id,events.mark_date
         ) marks");
-    $summaryStmt->execute(array_merge([$dateTo, $dateFrom, $dateTo], $whereParams));
+    $summaryStmt->execute(array_merge([$dateTo, $dateFrom, $dateTo], $whereParams,
+        $segmentSummaryAvailable ? array_merge([
+            (new DateTimeImmutable($dateFrom))->modify('-1 day')->format('Y-m-d'), $dateTo,
+            $dateFrom . ' 00:00:00', (new DateTimeImmutable($dateTo))->modify('+1 day')->format('Y-m-d') . ' 00:00:00'
+        ], $whereParams) : []));
     $summary = array_merge($summary, array_map('intval', $summaryStmt->fetch() ?: []));
     $summary['unmarked'] = max(0, ($totalWorkers * $periodDays) - $summary['marked'] - $summary['rectified']);
 }
@@ -96,13 +114,21 @@ foreach ($workers as $worker) {
         if ((string) $dailyRow['date'] === $dateTo) {
             $hasEntry = ($dailyRow['entry'] ?? '-') !== '-';
             $hasExit = ($dailyRow['exit'] ?? '-') !== '-';
-            $hasMarkOnDay = $hasMarkOnDay || $hasEntry || $hasExit;
+            $hasMarkOnDay = $hasMarkOnDay || $hasEntry || $hasExit || !empty($dailyRow['segment_worked']);
         }
         if (empty($dailyRow['is_workday'])) continue;
         $date = (string) $dailyRow['date'];
-        $hasMark = ($dailyRow['entry'] ?? '-') !== '-' || ($dailyRow['exit'] ?? '-') !== '-';
+        $hasMark = ($dailyRow['entry'] ?? '-') !== '-' || ($dailyRow['exit'] ?? '-') !== '-'
+            || !empty($dailyRow['segment_worked']);
         if (!$hasMark) continue;
-        if (!empty($dailyRow['entry_administrative']) || !empty($dailyRow['exit_administrative'])) $rectified[$date] = true;
+        $pairAdministrative = false;
+        foreach ($dailyRow['mark_pairs'] ?? [] as $pair) {
+            if (!empty($pair['entry_administrative']) || !empty($pair['exit_administrative'])) {
+                $pairAdministrative = true;
+                break;
+            }
+        }
+        if (!empty($dailyRow['entry_administrative']) || !empty($dailyRow['exit_administrative']) || $pairAdministrative) $rectified[$date] = true;
         else $markedByWorker[$date] = true;
     }
     $workdays = $periodDays;

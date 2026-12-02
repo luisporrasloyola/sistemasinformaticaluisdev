@@ -44,7 +44,8 @@ $hourDiscounts = attendance_report_hour_discounts($workerId, $dateFrom, $dateTo)
 $workedDays = (int) ($days['worked'] ?? 0);
 $completedDays = 0;
 foreach ($report['daily_classification'] as $classifiedDay) {
-    if (str_starts_with((string) $classifiedDay['date'], $month) && !empty($classifiedDay['worked']) && !empty($classifiedDay['has_exit'])) $completedDays++;
+    if (str_starts_with((string) $classifiedDay['date'], $month) && !empty($classifiedDay['worked'])
+        && (!empty($classifiedDay['has_exit']) || !empty($classifiedDay['segment_worked']))) $completedDays++;
 }
 $punctuality = $workedDays > 0 ? round(100 * ($workedDays - (int) ($days['late'] ?? 0)) / $workedDays) : 0;
 $completion = $workedDays > 0 ? round(100 * $completedDays / $workedDays) : 0;
@@ -62,6 +63,17 @@ if ($signatureFile && $appRoot && str_starts_with($signatureFile, $appRoot . DIR
     }
 }
 $markCell = static function (array $row, string $type) use ($h): string {
+    if (!empty($row['mark_pairs'])) {
+        $lines = [];
+        foreach ($row['mark_pairs'] as $index => $pair) {
+            $lines[] = '<span title="' . $h($pair[$type . '_at'] . ' · ' . $pair[$type . '_location']) . '">'
+                . ($index + 1) . '. ' . $h($pair[$type . '_time'])
+                . ($type === 'entry' && $pair['starts_previous_day'] ? ' (anterior)' : '')
+                . ($type === 'exit' && $pair['ends_next_day'] ? ' (siguiente)' : '')
+                . ($pair[$type . '_administrative'] ? ' (Adm.)' : '') . '</span>';
+        }
+        return implode('<br>', $lines);
+    }
     $value = $h($row[$type]);
     if ($type === 'exit' && !empty($row['exit_next_day'])) $value .= '<br><span class="muted">Día siguiente</span>';
     if (!$row[$type . '_administrative']) return $value;
@@ -85,11 +97,14 @@ foreach ($rows as $row) {
             . 'Entrada' . (!empty($row['holiday_double_applied']) && $row['early_overtime_minutes'] > 0 ? ' ×2' : '') . ': ' . $h(attendance_report_minutes_label((int) $row['early_overtime_minutes'])) . '<br>'
             . 'Salida' . (!empty($row['holiday_double_applied']) && $row['exit_overtime_minutes'] > 0 ? ' ×2' : '') . ': ' . $h(attendance_report_minutes_label((int) $row['exit_overtime_minutes'])) . '</span>'
         : '-';
+    if (!empty($row['accumulation_overtime_minutes'])) $overtimeCell .= '<br><span class="muted">Acumulación: ' . $h(attendance_report_minutes_label((int) $row['accumulation_overtime_minutes'])) . '</span>';
     if (!empty($row['overtime_double_applied'])) $overtimeCell .= '<br><span class="muted">Base ' . $h(attendance_report_minutes_label((int) $row['base_overtime_minutes'])) . ' &times;2</span>';
-    $workedCell = ($row['entry'] !== '-' && $row['exit'] !== '-') || !empty($row['holiday_schedule_credit']) ? $h(attendance_report_minutes_label((int) $row['worked_minutes'])) : '-';
+    $workedCell = ($row['entry'] !== '-' && $row['exit'] !== '-') || !empty($row['segment_worked']) || !empty($row['holiday_schedule_credit']) ? $h(attendance_report_minutes_label((int) $row['worked_minutes'])) : '-';
+    if (count($row['mark_pairs'] ?? []) > 1) $workedCell .= '<br><span class="muted">Acumulado de ' . count($row['mark_pairs']) . ' tramos</span>';
     if (($row['calendar_event_type'] ?? '') === 'holiday' && $row['entry'] !== '-' && $row['exit'] !== '-') $workedCell .= '<br><span class="muted">Marcación neta</span>';
     elseif (!empty($row['holiday_double_applied']) && $workedCell !== '-') $workedCell .= '<br><span class="muted">Horario ×2 por feriado</span>';
     if (!empty($row['holiday_schedule_credit'])) $workedCell .= '<br><span class="muted">Crédito de feriado según horario</span>';
+    if (!empty($row['holiday_cross_date_review'])) $workedCell .= '<br><span class="muted">Revisar crédito de feriado nocturno</span>';
     if (!empty($row['lunch_deduction_minutes'])) $workedCell .= '<br><span class="muted">Almuerzo −' . $h(attendance_report_minutes_label((int) $row['lunch_deduction_minutes'])) . '</span>';
     $bodyRows .= '<tr><td>' . date('d/m/Y', strtotime($row['date'])) . '</td><td>' . $h($row['weekday']) . '</td><td class="schedule">' . $h($row['schedule']) . '</td><td>' . ($row['tolerance_minutes'] !== null ? (int)$row['tolerance_minutes'].' min' : '-') . '</td><td>' . $h($row['project'] ?? '-') . '</td><td>' . $entryRoute . '</td><td>' . $h($row['exit_location']) . '</td><td>' . $markCell($row, 'entry') . '</td><td>' . $markCell($row, 'exit') . '</td><td>' . ($row['late_minutes'] ? $h(attendance_report_minutes_label((int) $row['late_minutes'])) : '-') . '</td><td>' . $overtimeCell . '</td><td>' . $workedCell . '</td><td><span class="state ' . $stateClass . '"><b>' . $h($row['state_code']) . '</b></span></td><td><span class="journey">' . $h($row['journey_label']) . '</span></td></tr>';
 }
@@ -186,7 +201,7 @@ ob_start();
     </td>
     <td class="monthly-hour-extra">
         <table><tr>
-            <td><div class="monthly-hour-card">Feriado ×2<b><?= $h($hoursLabel('holiday_overtime_minutes')) ?></b></div><div class="monthly-hour-card">Días Extra (DE)<b><?= $h($hoursLabel('extra_day_minutes')) ?></b></div><div class="monthly-hour-card">Extra por entrada<b><?= $h($hoursLabel('early_overtime_minutes')) ?></b></div><div class="monthly-hour-card">Extra por salida<b><?= $h($hoursLabel('exit_overtime_minutes')) ?></b></div></td>
+            <td><div class="monthly-hour-card">Feriado ×2<b><?= $h($hoursLabel('holiday_overtime_minutes')) ?></b></div><div class="monthly-hour-card">Días Extra (DE)<b><?= $h($hoursLabel('extra_day_minutes')) ?></b></div><div class="monthly-hour-card">Extra por entrada<b><?= $h($hoursLabel('early_overtime_minutes')) ?></b></div><div class="monthly-hour-card">Extra por salida<b><?= $h($hoursLabel('exit_overtime_minutes')) ?></b></div><div class="monthly-hour-card">Extra por acumulación<b><?= $h($hoursLabel('accumulation_overtime_minutes')) ?></b></div></td>
             <td><div class="monthly-hour-card monthly-hour-total"><span>Horas extras · <?= $h($monthLabel) ?></span><b><?= $h($hoursLabel('overtime_minutes')) ?></b></div></td>
         </tr></table>
     </td>
