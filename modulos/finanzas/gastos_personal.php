@@ -207,22 +207,7 @@ if ($workerId > 0) {
         http_response_code(404);
         exit('Trabajador no encontrado.');
     }
-    $latestMarkStmt = db()->prepare('SELECT MAX(mark_date) FROM attendance_marks WHERE worker_id = ?');
-    $latestMarkStmt->execute([$workerId]);
-    $latestMark = $latestMarkStmt->fetchColumn();
-    $latestDepositStmt = db()->prepare('SELECT MAX(deposit_date) FROM finance_personal_deposits WHERE worker_id = ?');
-    $latestDepositStmt->execute([$workerId]);
-    $latestDeposit = $latestDepositStmt->fetchColumn();
-    $latestPurchase = '';
-    try {
-        $latestPurchaseStmt = db()->prepare('SELECT MAX(purchase_date) FROM attendance_hour_purchases WHERE worker_id = ?');
-        $latestPurchaseStmt->execute([$workerId]);
-        $latestPurchase = (string) ($latestPurchaseStmt->fetchColumn() ?: '');
-    } catch (PDOException $error) {
-        if ($error->getCode() !== '42S02') throw $error;
-    }
-    $latestActivity = max((string) ($latestMark ?: ''), (string) ($latestDeposit ?: ''), $latestPurchase);
-    $defaultMonth = $latestActivity !== '' ? substr($latestActivity, 0, 7) : date('Y-m');
+    $defaultMonth = date('Y-m');
     try {
         $period = valorizacion_periodo($_GET, $defaultMonth);
     } catch (InvalidArgumentException $error) {
