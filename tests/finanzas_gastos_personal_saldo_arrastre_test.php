@@ -52,7 +52,7 @@ try {
     include __DIR__ . '/../modulos/finanzas/gastos_personal.php';
     $screen = (string) ob_get_clean();
 
-    $check(array_keys($displayDays) === ['2026-12-02', '2026-12-01']
+    $check(array_keys($displayDays) === ['2026-12-01', '2026-12-02']
         && $displayDays['2026-12-01'] === null && $displayDays['2026-12-02'] === null,
         'Los días 1 y 2 deben mostrarse sin marcaciones y sin duplicarse.');
     $check(personal_expense_initial_days('2026-11-02', '2026-12-01') === ['2026-11-02', '2026-12-01'],

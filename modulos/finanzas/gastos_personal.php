@@ -366,7 +366,17 @@ if ($workerId > 0) {
             ];
         }
     }
-    krsort($displayDays);
+    if ($isDateRange) {
+        krsort($displayDays);
+    } else {
+        // Mantener a la vista los dos días editables del inicio del mes.
+        uksort($displayDays, static function (string $first, string $second): int {
+            $firstIsInitial = personal_expense_is_initial_day($first);
+            $secondIsInitial = personal_expense_is_initial_day($second);
+            if ($firstIsInitial !== $secondIsInitial) return $firstIsInitial ? -1 : 1;
+            return $firstIsInitial ? strcmp($first, $second) : strcmp($second, $first);
+        });
+    }
     $periodExpenseTotal = 0.0;
     $periodPerDiemTotal = 0.0;
     $periodHonorariosTotal = 0.0;
