@@ -10,7 +10,6 @@ function personal_per_diem_rules(): array
     return [
         'SHOUGANGBEIJING' => ['project' => 'SHOUGANG - BEIJING', 'weekday' => 40, 'weekend' => 40],
         'NSANDINALOMAS' => ['project' => 'NS ANDINA LOMAS', 'weekday' => 25, 'weekend' => 40],
-        'ENELORYGEN' => ['project' => 'ENEL - ORYGEN', 'weekday' => 20, 'weekend' => 20],
     ];
 }
 

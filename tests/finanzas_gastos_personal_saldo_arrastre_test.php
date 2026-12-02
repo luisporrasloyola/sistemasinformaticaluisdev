@@ -46,8 +46,12 @@ try {
     }
     $pdo->prepare('INSERT INTO finance_personal_monthly_balances(worker_id,balance_month,opening_balance)
         VALUES(?,\'2026-11-01\',200.00)')->execute([$workerId]);
-    $pdo->prepare('INSERT INTO finance_personal_per_diem_edits(worker_id,mark_date,amount_override,observations)
-        VALUES(?,\'2026-11-29\',2284.78,\'\')')->execute([$workerId]);
+    $savePerDiem = $pdo->prepare('INSERT INTO finance_personal_per_diem_edits(worker_id,mark_date,amount_override,observations)
+        VALUES(?,?,?,\'\')');
+    $savePerDiem->execute([$workerId, '2026-11-29', 2284.78]);
+    foreach (['2026-12-01', '2026-12-02'] as $date) {
+        $savePerDiem->execute([$workerId, $date, 20]);
+    }
 
     $_SESSION['user'] = ['id'=>0,'role'=>'Administrador','name'=>'Prueba ficticia','email'=>'prueba@example.invalid'];
     $_GET = ['trabajador_id'=>$workerId,'periodo'=>'mes','mes'=>'2026-12'];
@@ -55,11 +59,14 @@ try {
     include __DIR__ . '/../modulos/finanzas/gastos_personal.php';
     $screen = (string) ob_get_clean();
 
+    $check(personal_per_diem('ENEL - ORYGEN', '2026-12-01') === null,
+        'ENEL - ORYGEN no debe generar un viático automático.');
+
     $check($openingBalance === '-2084.78' && str_contains($screen, 'S/ -2,084.78'),
         'Diciembre debe mostrar el cierre de noviembre como saldo inicial.');
     $check(($remainingByDate['2026-12-01'] ?? null) === -210478
         && ($remainingByDate['2026-12-02'] ?? null) === -212478,
-        'Los dos viáticos de S/ 20 deben conservar los 78 céntimos del saldo anterior.');
+        'Los dos viáticos manuales de S/ 20 deben conservar los 78 céntimos del saldo anterior.');
     $check(str_contains($screen, 'S/ -2,104.78') && str_contains($screen, 'S/ -2,124.78'),
         'Las cifras de la pantalla coinciden con los cálculos diarios.');
 
