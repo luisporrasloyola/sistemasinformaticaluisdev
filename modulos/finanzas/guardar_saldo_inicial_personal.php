@@ -14,7 +14,7 @@ $amount = trim((string) ($_POST['amount'] ?? ''));
 if (!$workerId || !preg_match('/^\d{4}-(0[1-9]|1[0-2])$/D', $month)) {
     json_response(['ok' => false, 'message' => 'Trabajador o mes no válido.'], 422);
 }
-if ($amount !== '' && (!preg_match('/^\d{1,9}(?:\.\d{1,2})?$/D', $amount) || (float) $amount > 999999999.99)) {
+if ($amount !== '' && (!preg_match('/^-?\d{1,9}(?:\.\d{1,2})?$/D', $amount) || abs((float) $amount) > 999999999.99)) {
     json_response(['ok' => false, 'message' => 'Ingrese un saldo válido de hasta dos decimales.'], 422);
 }
 

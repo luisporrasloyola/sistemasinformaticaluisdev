@@ -34,26 +34,48 @@ function personal_expense_deposit_is_worker(array $deposit, int $workerId, array
     return $resolvedNames[$creditor] === $workerId;
 }
 
-/** Calcula el saldo al final de cada día visible; cada mes comienza con su saldo inicial. */
-function personal_remaining_balances(int $workerId, array $visibleDates): array
+/** Arrastra el cierre mensual hasta el período consultado; un saldo guardado reinicia ese mes. */
+function personal_balance_ledger(int $workerId, array $visibleDates, array $requestedMonths = []): array
 {
-    if (!$visibleDates) return [];
-    $months = array_values(array_unique(array_map(static fn(string $date): string => substr($date, 0, 7), $visibleDates)));
-    $monthStarts = array_map(static fn(string $month): string => $month . '-01', $months);
-    $ranges = [];
-    $rangeParams = [];
-    foreach ($monthStarts as $start) {
-        $ranges[] = '(mark_date BETWEEN ? AND ?)';
-        $rangeParams[] = $start;
-        $rangeParams[] = date('Y-m-t', strtotime($start));
-    }
-    $dateFilter = implode(' OR ', $ranges);
-    $placeholders = implode(',', array_fill(0, count($monthStarts), '?'));
+    $months = array_values(array_unique(array_merge(
+        array_map(static fn(string $date): string => substr($date, 0, 7), $visibleDates),
+        $requestedMonths
+    )));
+    if (!$months) return ['daily' => [], 'openings' => []];
+    sort($months);
+    $firstMonth = $months[0] . '-01';
+    $lastMonth = end($months);
+    $lastDate = date('Y-m-t', strtotime($lastMonth . '-01'));
 
     $opening = [];
-    $stmt = db()->prepare("SELECT balance_month, opening_balance FROM finance_personal_monthly_balances WHERE worker_id = ? AND balance_month IN ($placeholders)");
-    $stmt->execute(array_merge([$workerId], $monthStarts));
+    $stmt = db()->prepare('SELECT balance_month, opening_balance FROM finance_personal_monthly_balances
+        WHERE worker_id = ? AND balance_month <= ? ORDER BY balance_month');
+    $stmt->execute([$workerId, $lastMonth . '-01']);
     foreach ($stmt as $row) $opening[substr((string) $row['balance_month'], 0, 7)] = (int) round((float) $row['opening_balance'] * 100);
+    $startDate = $firstMonth;
+    foreach ($opening as $month => $_) {
+        if ($month <= substr($firstMonth, 0, 7)) $startDate = $month . '-01';
+    }
+    if (!$opening || !array_key_exists(substr($startDate, 0, 7), $opening)) {
+        $earliest = [$firstMonth];
+        $firstMark = db()->prepare('SELECT MIN(mark_date) FROM attendance_marks WHERE worker_id = ?');
+        $firstMark->execute([$workerId]);
+        if ($date = $firstMark->fetchColumn()) $earliest[] = (string) $date;
+        try {
+            $firstPurchase = db()->prepare('SELECT MIN(purchase_date) FROM attendance_hour_purchases WHERE worker_id = ?');
+            $firstPurchase->execute([$workerId]);
+            if ($date = $firstPurchase->fetchColumn()) $earliest[] = (string) $date;
+        } catch (PDOException $error) {
+            if ($error->getCode() !== '42S02') throw $error;
+        }
+        // Los depósitos antiguos pueden estar vinculados por nombre y no por worker_id.
+        static $firstDeposit = null;
+        if ($firstDeposit === null) $firstDeposit = (string) (db()->query('SELECT MIN(deposit_date) FROM finance_personal_deposits')->fetchColumn() ?: '');
+        if ($firstDeposit !== '') $earliest[] = $firstDeposit;
+        $startDate = substr(min($earliest), 0, 7) . '-01';
+    }
+    $dateFilter = '(mark_date BETWEEN ? AND ?)';
+    $rangeParams = [$startDate, $lastDate];
 
     $markedDays = [];
     $stmt = db()->prepare('SELECT am.mark_date, p.name AS project_name FROM attendance_marks am LEFT JOIN attendance_projects p ON p.id = am.project_id WHERE am.worker_id = ? AND (' . str_replace('mark_date', 'am.mark_date', $dateFilter) . ") ORDER BY am.mark_date, CASE WHEN am.mark_type = 'entrada' THEN 0 ELSE 1 END, am.marked_at, am.id");
@@ -116,24 +138,39 @@ function personal_remaining_balances(int $workerId, array $visibleDates): array
     }
 
     $visible = array_fill_keys($visibleDates, true);
+    $datesByMonth = [];
+    foreach (array_keys($markedDays + $deposits + $outgoing + $hourPurchases) as $date) {
+        $datesByMonth[substr($date, 0, 7)][$date] = true;
+    }
     $remainingByDate = [];
-    foreach ($months as $month) {
-        $dates = [];
-        foreach (array_keys($markedDays + $deposits + $outgoing + $hourPurchases) as $date) {
-            if (str_starts_with($date, $month . '-')) $dates[$date] = true;
+    $openingByMonth = [];
+    $balance = 0;
+    $hasBalance = false;
+    for ($cursor = new DateTimeImmutable($startDate); $cursor->format('Y-m') <= $lastMonth; $cursor = $cursor->modify('+1 month')) {
+        $month = $cursor->format('Y-m');
+        if (array_key_exists($month, $opening)) {
+            $balance = $opening[$month];
+            $hasBalance = true;
         }
+        $openingByMonth[$month] = $hasBalance ? $balance : null;
+        $dates = $datesByMonth[$month] ?? [];
         ksort($dates);
-        $balance = $opening[$month] ?? 0;
         foreach ($dates as $date => $_) {
             $balance += $deposits[$date] ?? 0;
             if (array_key_exists($date, $markedDays) || isset($deposits[$date]) || isset($outgoing[$date]) || isset($hourPurchases[$date])) {
                 $perDiem = $overrides[$date] ?? (personal_per_diem($markedDays[$date] ?? '', $date) ?? 0) * 100;
                 $balance -= $perDiem + ($additional[$date] ?? 0) + ($outgoing[$date] ?? 0) + ($hourPurchases[$date] ?? 0) + ($honorarios[$date] ?? 0);
             }
+            $hasBalance = true;
             if (isset($visible[$date])) $remainingByDate[$date] = $balance;
         }
     }
-    return $remainingByDate;
+    return ['daily' => $remainingByDate, 'openings' => $openingByMonth];
+}
+
+function personal_remaining_balances(int $workerId, array $visibleDates): array
+{
+    return personal_balance_ledger($workerId, $visibleDates)['daily'];
 }
 
 
@@ -179,12 +216,6 @@ if ($workerId > 0) {
         $period = valorizacion_periodo([], $defaultMonth);
     }
     $openingBalance = null;
-    if ($period['mode'] === 'mes') {
-        $balanceStmt = db()->prepare('SELECT opening_balance FROM finance_personal_monthly_balances WHERE worker_id = ? AND balance_month = ?');
-        $balanceStmt->execute([$workerId, $period['month'] . '-01']);
-        $savedBalance = $balanceStmt->fetchColumn();
-        if ($savedBalance !== false) $openingBalance = (string) $savedBalance;
-    }
     $monthNames = [1 => 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
     $openingBalanceMonthLabel = $monthNames[(int) substr($period['month'], 5, 2)] . ' de ' . substr($period['month'], 0, 4);
     $isDateRange = $period['mode'] === 'fechas';
@@ -360,7 +391,12 @@ if ($workerId > 0) {
             foreach ($deposits as $deposit) $periodDepositTotalCents += (int) round((float) $deposit['amount'] * 100);
         }
     }
-    $remainingByDate = personal_remaining_balances($workerId, array_keys($displayDays));
+    $balanceLedger = personal_balance_ledger($workerId, array_keys($displayDays),
+        $period['mode'] === 'mes' ? [$period['month']] : []);
+    $remainingByDate = $balanceLedger['daily'];
+    if ($period['mode'] === 'mes' && isset($balanceLedger['openings'][$period['month']])) {
+        $openingBalance = number_format($balanceLedger['openings'][$period['month']] / 100, 2, '.', '');
+    }
 } else {
     $companies = db()->query('SELECT id, name FROM companies ORDER BY name, id')->fetchAll(PDO::FETCH_ASSOC);
     $lifeCompanyId = null;
@@ -459,7 +495,7 @@ require __DIR__ . '/../../includes/header.php';
             <div class="personal-opening-value-row"><strong id="personalOpeningBalanceValue"><?= $openingBalance !== null ? 'S/ ' . number_format((float) $openingBalance, 2, '.', ',') : 'Sin registrar' ?></strong><?php if (!is_personal_role()): ?><button class="btn btn-sm btn-outline-primary" type="button" id="editPersonalOpeningBalance" title="Editar saldo inicial" aria-label="Editar saldo inicial"><i class="fa-solid fa-pen" aria-hidden="true"></i></button><?php endif; ?></div>
         </div>
         <?php if (!is_personal_role()): ?><div class="personal-opening-editor" id="personalOpeningBalanceEditor" hidden>
-            <div class="input-group input-group-sm"><span class="input-group-text">S/</span><input class="form-control" id="personalOpeningBalanceInput" type="number" min="0" max="999999999.99" step="0.01" inputmode="decimal" aria-label="Saldo inicial del mes"></div>
+            <div class="input-group input-group-sm"><span class="input-group-text">S/</span><input class="form-control" id="personalOpeningBalanceInput" type="number" min="-999999999.99" max="999999999.99" step="0.01" inputmode="decimal" aria-label="Saldo inicial del mes"></div>
             <button class="btn btn-sm btn-primary" type="button" id="savePersonalOpeningBalance" title="Guardar saldo" aria-label="Guardar saldo"><i class="fa-solid fa-check" aria-hidden="true"></i></button>
             <button class="btn btn-sm btn-outline-secondary" type="button" id="cancelPersonalOpeningBalance" title="Cancelar" aria-label="Cancelar edición"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div><?php endif; ?>

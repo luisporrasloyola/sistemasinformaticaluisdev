@@ -1,0 +1,105 @@
+<?php
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+
+require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/../includes/security.php';
+
+$pdo = db();
+$token = 'SALDO_ARRASTRE_' . bin2hex(random_bytes(5));
+$checks = 0;
+$check = static function (bool $condition, string $message) use (&$checks): void {
+    if (!$condition) throw new RuntimeException($message);
+    $checks++;
+};
+$previousUser = $_SESSION['user'] ?? null;
+$previousGet = $_GET;
+$workerId = 0;
+$pdo->beginTransaction();
+try {
+    $pdo->prepare('INSERT INTO workers(full_name,document_type,document_number) VALUES(?,?,?)')
+        ->execute([$token . ' Prueba', 'DNI', $token]);
+    $workerId = (int) $pdo->lastInsertId();
+    $pdo->prepare('INSERT INTO attendance_locations(name,latitude,longitude) VALUES(?,0,0)')->execute([$token]);
+    $locationId = (int) $pdo->lastInsertId();
+    $pdo->prepare('INSERT INTO attendance_schedules(name) VALUES(?)')->execute([$token]);
+    $scheduleId = (int) $pdo->lastInsertId();
+    $pdo->prepare('INSERT INTO attendance_assignments(worker_id,location_id,schedule_id,valid_from,valid_until)
+        VALUES(?,?,?,\'2026-11-01\',\'2027-02-28\')')->execute([$workerId, $locationId, $scheduleId]);
+    $assignmentId = (int) $pdo->lastInsertId();
+    $pdo->prepare('INSERT INTO attendance_projects(name) VALUES(?)')->execute([$token . ' sin viático']);
+    $noPerDiemId = (int) $pdo->lastInsertId();
+    $perDiemId = (int) $pdo->query("SELECT id FROM attendance_projects WHERE name='ENEL - ORYGEN' LIMIT 1")->fetchColumn();
+    if (!$perDiemId) {
+        $pdo->prepare('INSERT INTO attendance_projects(name) VALUES(?)')->execute(['ENEL - ORYGEN']);
+        $perDiemId = (int) $pdo->lastInsertId();
+    }
+
+    $mark = $pdo->prepare('INSERT INTO attendance_marks(assignment_id,worker_id,location_id,schedule_id,
+        project_id,mark_type,mark_date,mark_time,marked_at,latitude,longitude,accuracy_meters,distance_meters)
+        VALUES(?,?,?,?,?,\'entrada\',?,\'08:00:00\',?,0,0,5,0)');
+    foreach (['2026-11-29','2026-11-30','2026-12-01','2026-12-02'] as $date) {
+        $mark->execute([$assignmentId,$workerId,$locationId,$scheduleId,
+            str_starts_with($date, '2026-11') ? $noPerDiemId : $perDiemId,
+            $date,$date . ' 08:00:00']);
+    }
+    $pdo->prepare('INSERT INTO finance_personal_monthly_balances(worker_id,balance_month,opening_balance)
+        VALUES(?,\'2026-11-01\',200.00)')->execute([$workerId]);
+    $pdo->prepare('INSERT INTO finance_personal_per_diem_edits(worker_id,mark_date,amount_override,observations)
+        VALUES(?,\'2026-11-29\',2284.78,\'\')')->execute([$workerId]);
+
+    $_SESSION['user'] = ['id'=>0,'role'=>'Administrador','name'=>'Prueba ficticia','email'=>'prueba@example.invalid'];
+    $_GET = ['trabajador_id'=>$workerId,'periodo'=>'mes','mes'=>'2026-12'];
+    ob_start();
+    include __DIR__ . '/../modulos/finanzas/gastos_personal.php';
+    $screen = (string) ob_get_clean();
+
+    $check($openingBalance === '-2084.78' && str_contains($screen, 'S/ -2,084.78'),
+        'Diciembre debe mostrar el cierre de noviembre como saldo inicial.');
+    $check(($remainingByDate['2026-12-01'] ?? null) === -210478
+        && ($remainingByDate['2026-12-02'] ?? null) === -212478,
+        'Los dos viáticos de S/ 20 deben conservar los 78 céntimos del saldo anterior.');
+    $check(str_contains($screen, 'S/ -2,104.78') && str_contains($screen, 'S/ -2,124.78'),
+        'Las cifras de la pantalla coinciden con los cálculos diarios.');
+
+    $ledger = personal_balance_ledger($workerId,
+        ['2026-11-30','2026-12-01','2026-12-02'], ['2027-01','2027-02']);
+    $check(($ledger['daily']['2026-11-30'] ?? null) === -208478,
+        'Noviembre debe cerrar con S/ -2,084.78, aun si el último día no tiene gasto.');
+    $check(($ledger['openings']['2026-12'] ?? null) === -208478
+        && ($ledger['openings']['2027-01'] ?? null) === -212478
+        && ($ledger['openings']['2027-02'] ?? null) === -212478,
+        'El saldo debe continuar por meses sin actividad y cruzar de año.');
+
+    $pdo->prepare('INSERT INTO finance_personal_deposits(deposit_date,creditor,amount,payment_method,worker_id)
+        VALUES(\'2026-12-03\',?,30.00,\'Transferencia\',?)')
+        ->execute([$token . ' Prueba', $workerId]);
+    $withDeposit = personal_balance_ledger($workerId, ['2026-12-03'], ['2027-01']);
+    $check(($withDeposit['daily']['2026-12-03'] ?? null) === -209478
+        && ($withDeposit['openings']['2027-01'] ?? null) === -209478,
+        'Un depósito aumenta el saldo y el nuevo cierre pasa a enero.');
+
+    $pdo->prepare('INSERT INTO finance_personal_monthly_balances(worker_id,balance_month,opening_balance)
+        VALUES(?,\'2027-01-01\',-10.00)')->execute([$workerId]);
+    $override = personal_balance_ledger($workerId, [], ['2027-01','2027-02']);
+    $check(($override['openings']['2027-01'] ?? null) === -1000
+        && ($override['openings']['2027-02'] ?? null) === -1000,
+        'Un saldo inicial manual negativo debe reemplazar el arrastre desde ese mes.');
+
+    $pdo->prepare("DELETE FROM finance_personal_monthly_balances WHERE worker_id=? AND balance_month='2026-11-01'")
+        ->execute([$workerId]);
+    $withoutAnchor = personal_balance_ledger($workerId, ['2026-12-01']);
+    $check(($withoutAnchor['openings']['2026-12'] ?? null) === -228478
+        && ($withoutAnchor['daily']['2026-12-01'] ?? null) === -230478,
+        'Sin saldo inicial guardado, los movimientos anteriores también se arrastran.');
+} finally {
+    if (ob_get_level() > 0) ob_end_clean();
+    $pdo->rollBack();
+    $_GET = $previousGet;
+    if ($previousUser === null) unset($_SESSION['user']); else $_SESSION['user'] = $previousUser;
+}
+$stmt = $pdo->prepare('SELECT COUNT(*) FROM workers WHERE id=?');
+$stmt->execute([$workerId]);
+$check((int) $stmt->fetchColumn() === 0, 'No deben quedar trabajadores ficticios.');
+echo "Arrastre de saldos: {$checks} verificaciones correctas; datos ficticios revertidos.\n";
