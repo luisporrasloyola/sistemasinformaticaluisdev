@@ -3,6 +3,7 @@ require_once __DIR__ . '/../../includes/security.php';
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../includes/cobranzas_valorizacion_periodo.php';
 require_once __DIR__ . '/../../includes/finanzas_depositos_personal_match.php';
+require_once __DIR__ . '/../../includes/finanzas_personal_fechas_iniciales.php';
 require_module_access('finanzas.gastos_personal');
 
 function personal_per_diem_rules(): array
@@ -60,6 +61,12 @@ function personal_balance_ledger(int $workerId, array $visibleDates, array $requ
         $firstMark = db()->prepare('SELECT MIN(mark_date) FROM attendance_marks WHERE worker_id = ?');
         $firstMark->execute([$workerId]);
         if ($date = $firstMark->fetchColumn()) $earliest[] = (string) $date;
+        $firstEdit = db()->prepare('SELECT MIN(mark_date) FROM finance_personal_per_diem_edits WHERE worker_id = ?');
+        $firstEdit->execute([$workerId]);
+        if ($date = $firstEdit->fetchColumn()) $earliest[] = (string) $date;
+        $firstExpense = db()->prepare('SELECT MIN(mark_date) FROM finance_personal_additional_expenses WHERE worker_id = ?');
+        $firstExpense->execute([$workerId]);
+        if ($date = $firstExpense->fetchColumn()) $earliest[] = (string) $date;
         try {
             $firstPurchase = db()->prepare('SELECT MIN(purchase_date) FROM attendance_hour_purchases WHERE worker_id = ?');
             $firstPurchase->execute([$workerId]);
@@ -85,10 +92,12 @@ function personal_balance_ledger(int $workerId, array $visibleDates, array $requ
     }
 
     $overrides = [];
+    $manualInitialDays = [];
     $stmt = db()->prepare("SELECT mark_date, amount_override, honorarios FROM finance_personal_per_diem_edits WHERE worker_id = ? AND ($dateFilter)");
     $stmt->execute(array_merge([$workerId], $rangeParams));
     $honorarios = [];
     foreach ($stmt as $row) {
+        if (personal_expense_is_initial_day((string) $row['mark_date'])) $manualInitialDays[(string) $row['mark_date']] = true;
         if ($row['amount_override'] !== null) $overrides[(string) $row['mark_date']] = (int) round((float) $row['amount_override'] * 100);
         if ($row['honorarios'] !== null) $honorarios[(string) $row['mark_date']] = (int) round((float) $row['honorarios'] * 100);
     }
@@ -96,7 +105,10 @@ function personal_balance_ledger(int $workerId, array $visibleDates, array $requ
     $additional = [];
     $stmt = db()->prepare("SELECT mark_date, SUM(amount) AS total FROM finance_personal_additional_expenses WHERE worker_id = ? AND ($dateFilter) GROUP BY mark_date");
     $stmt->execute(array_merge([$workerId], $rangeParams));
-    foreach ($stmt as $row) $additional[(string) $row['mark_date']] = (int) round((float) $row['total'] * 100);
+    foreach ($stmt as $row) {
+        $additional[(string) $row['mark_date']] = (int) round((float) $row['total'] * 100);
+        if (personal_expense_is_initial_day((string) $row['mark_date'])) $manualInitialDays[(string) $row['mark_date']] = true;
+    }
 
     $hourPurchases = [];
     $purchaseFilter = str_replace('mark_date', 'purchase_date', $dateFilter);
@@ -138,7 +150,7 @@ function personal_balance_ledger(int $workerId, array $visibleDates, array $requ
 
     $visible = array_fill_keys($visibleDates, true);
     $datesByMonth = [];
-    foreach (array_keys($markedDays + $deposits + $outgoing + $hourPurchases) as $date) {
+    foreach (array_keys($markedDays + $deposits + $outgoing + $hourPurchases + $manualInitialDays) as $date) {
         $datesByMonth[substr($date, 0, 7)][$date] = true;
     }
     $remainingByDate = [];
@@ -156,7 +168,7 @@ function personal_balance_ledger(int $workerId, array $visibleDates, array $requ
         ksort($dates);
         foreach ($dates as $date => $_) {
             $balance += $deposits[$date] ?? 0;
-            if (array_key_exists($date, $markedDays) || isset($deposits[$date]) || isset($outgoing[$date]) || isset($hourPurchases[$date])) {
+            if (array_key_exists($date, $markedDays) || isset($deposits[$date]) || isset($outgoing[$date]) || isset($hourPurchases[$date]) || isset($manualInitialDays[$date])) {
                 $perDiem = $overrides[$date] ?? (personal_per_diem($markedDays[$date] ?? '', $date) ?? 0) * 100;
                 $balance -= $perDiem + ($additional[$date] ?? 0) + ($outgoing[$date] ?? 0) + ($hourPurchases[$date] ?? 0) + ($honorarios[$date] ?? 0);
             }
@@ -222,6 +234,7 @@ if ($workerId > 0) {
     $workerOutgoingDeposits = [];
     $workerHourPurchases = [];
     $depositDates = [];
+    $initialDays = personal_expense_initial_days($period['start'], $period['end']);
     $allDepositWorkers = personal_deposit_workers();
     $resolvedCreditors = [];
     $resolvedDepositors = [];
@@ -268,6 +281,7 @@ if ($workerId > 0) {
         $datesStmt = db()->prepare('SELECT DISTINCT mark_date FROM attendance_marks WHERE worker_id = ? AND mark_date BETWEEN ? AND ?');
         $datesStmt->execute([$workerId, $period['start'], $period['end']]);
         $allDates = $depositDates;
+        foreach ($initialDays as $date) $allDates[$date] = true;
         foreach ($datesStmt->fetchAll(PDO::FETCH_COLUMN) as $date) $allDates[(string) $date] = true;
         $pageDates = array_keys($allDates);
         rsort($pageDates);
@@ -297,8 +311,8 @@ if ($workerId > 0) {
     $outgoingExpensesByDate = [];
     $depositsByDate = [];
     $depositPhotosByDate = [];
-    if ($markedDays || $depositDates) {
-        $selectedDates = $isDateRange ? $pageDates : array_keys($markedDays + $depositDates);
+    if ($markedDays || $depositDates || $initialDays) {
+        $selectedDates = $isDateRange ? $pageDates : array_keys($markedDays + $depositDates + array_fill_keys($initialDays, true));
         $placeholders = implode(',', array_fill(0, count($selectedDates), '?'));
         $editsStmt = db()->prepare("SELECT e.mark_date, e.amount_override, e.honorarios, e.observations, e.updated_by_user_id,
             COALESCE(u.name, '') AS registered_by, COALESCE(u.role, '') AS registered_by_role
@@ -312,6 +326,11 @@ if ($workerId > 0) {
         foreach ($expensesStmt as $expense) $expensesByDate[(string) $expense['mark_date']][] = ['amount' => (string) $expense['amount'], 'reason' => (string) $expense['reason']];
     }
     $displayDays = $markedDays;
+    foreach ($initialDays as $date) {
+        if (!$isDateRange || in_array($date, $pageDates, true)) {
+            if (!array_key_exists($date, $displayDays)) $displayDays[$date] = null;
+        }
+    }
     foreach ($workerDeposits as $date => $deposits) {
         if ($isDateRange && !in_array($date, $pageDates, true)) continue;
         if (!isset($displayDays[$date])) $displayDays[$date] = null;
@@ -375,6 +394,10 @@ if ($workerId > 0) {
         }
         foreach (array_keys($workerDeposits + $workerOutgoingDeposits) as $date) {
             if (!isset($countedDates[$date]) && isset($periodOverrides[$date])) $periodPerDiemTotal += (float) $periodOverrides[$date];
+        }
+        foreach ($initialDays as $date) {
+            if (!isset($countedDates[$date]) && !isset($workerDeposits[$date]) && !isset($workerOutgoingDeposits[$date])
+                && isset($periodOverrides[$date])) $periodPerDiemTotal += (float) $periodOverrides[$date];
         }
         $additionalTotalStmt = db()->prepare('SELECT COALESCE(SUM(a.amount), 0) FROM finance_personal_additional_expenses a WHERE a.worker_id = ? AND a.mark_date BETWEEN ? AND ?');
         $additionalTotalStmt->execute([$workerId, $period['start'], $period['end']]);

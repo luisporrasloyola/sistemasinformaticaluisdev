@@ -5,6 +5,7 @@ require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../includes/finanzas_depositos_personal_match.php';
 require_once __DIR__ . '/../../includes/finanzas_personal_edicion_autorizacion.php';
 require_once __DIR__ . '/../../includes/finanzas_personal_motivos_gastos.php';
+require_once __DIR__ . '/../../includes/finanzas_personal_fechas_iniciales.php';
 require_module_access('finanzas.gastos_personal');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') json_response(['ok' => false, 'message' => 'Método no permitido.'], 405);
@@ -69,7 +70,7 @@ if ($directObservations === null && (mb_strlen($newObservation) > 1000 || mb_str
 try {
     $mark = db()->prepare('SELECT 1 FROM attendance_marks WHERE worker_id = ? AND mark_date = ? LIMIT 1');
     $mark->execute([$workerId, $markDate]);
-    if (!$mark->fetchColumn()) {
+    if (!$mark->fetchColumn() && !personal_expense_is_initial_day($markDate)) {
         $depositStmt = db()->prepare('SELECT creditor, depositor, worker_id FROM finance_personal_deposits WHERE deposit_date = ?');
         $depositStmt->execute([$markDate]);
         $workers = personal_deposit_workers();

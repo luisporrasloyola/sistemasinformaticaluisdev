@@ -30,18 +30,11 @@ try {
     $assignmentId = (int) $pdo->lastInsertId();
     $pdo->prepare('INSERT INTO attendance_projects(name) VALUES(?)')->execute([$token . ' sin viático']);
     $noPerDiemId = (int) $pdo->lastInsertId();
-    $perDiemId = (int) $pdo->query("SELECT id FROM attendance_projects WHERE name='ENEL - ORYGEN' LIMIT 1")->fetchColumn();
-    if (!$perDiemId) {
-        $pdo->prepare('INSERT INTO attendance_projects(name) VALUES(?)')->execute(['ENEL - ORYGEN']);
-        $perDiemId = (int) $pdo->lastInsertId();
-    }
-
     $mark = $pdo->prepare('INSERT INTO attendance_marks(assignment_id,worker_id,location_id,schedule_id,
         project_id,mark_type,mark_date,mark_time,marked_at,latitude,longitude,accuracy_meters,distance_meters)
         VALUES(?,?,?,?,?,\'entrada\',?,\'08:00:00\',?,0,0,5,0)');
-    foreach (['2026-11-29','2026-11-30','2026-12-01','2026-12-02'] as $date) {
-        $mark->execute([$assignmentId,$workerId,$locationId,$scheduleId,
-            str_starts_with($date, '2026-11') ? $noPerDiemId : $perDiemId,
+    foreach (['2026-11-29','2026-11-30'] as $date) {
+        $mark->execute([$assignmentId,$workerId,$locationId,$scheduleId,$noPerDiemId,
             $date,$date . ' 08:00:00']);
     }
     $pdo->prepare('INSERT INTO finance_personal_monthly_balances(worker_id,balance_month,opening_balance)
@@ -59,6 +52,12 @@ try {
     include __DIR__ . '/../modulos/finanzas/gastos_personal.php';
     $screen = (string) ob_get_clean();
 
+    $check(array_keys($displayDays) === ['2026-12-02', '2026-12-01']
+        && $displayDays['2026-12-01'] === null && $displayDays['2026-12-02'] === null,
+        'Los días 1 y 2 deben mostrarse sin marcaciones y sin duplicarse.');
+    $check(personal_expense_initial_days('2026-11-02', '2026-12-01') === ['2026-11-02', '2026-12-01'],
+        'Un rango de fechas debe incluir solo los días iniciales comprendidos en él.');
+
     $check(personal_per_diem('ENEL - ORYGEN', '2026-12-01') === null,
         'ENEL - ORYGEN no debe generar un viático automático.');
 
@@ -66,7 +65,7 @@ try {
         'Diciembre debe mostrar el cierre de noviembre como saldo inicial.');
     $check(($remainingByDate['2026-12-01'] ?? null) === -210478
         && ($remainingByDate['2026-12-02'] ?? null) === -212478,
-        'Los dos viáticos manuales de S/ 20 deben conservar los 78 céntimos del saldo anterior.');
+        'Los dos viáticos manuales sin marcación deben conservar los 78 céntimos del saldo anterior.');
     $check(str_contains($screen, 'S/ -2,104.78') && str_contains($screen, 'S/ -2,124.78'),
         'Las cifras de la pantalla coinciden con los cálculos diarios.');
 

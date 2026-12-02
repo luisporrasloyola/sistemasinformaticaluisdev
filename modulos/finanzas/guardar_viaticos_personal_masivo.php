@@ -5,6 +5,7 @@ require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../includes/finanzas_depositos_personal_match.php';
 require_once __DIR__ . '/../../includes/finanzas_personal_edicion_autorizacion.php';
 require_once __DIR__ . '/../../includes/finanzas_personal_motivos_gastos.php';
+require_once __DIR__ . '/../../includes/finanzas_personal_fechas_iniciales.php';
 require_module_access('finanzas.gastos_personal');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') json_response(['ok' => false, 'message' => 'Método no permitido.'], 405);
@@ -60,6 +61,9 @@ try {
     $markStmt = db()->prepare("SELECT DISTINCT mark_date FROM attendance_marks WHERE worker_id = ? AND mark_date IN ($placeholders)");
     $markStmt->execute(array_merge([$workerId], $dateList));
     foreach ($markStmt->fetchAll(PDO::FETCH_COLUMN) as $date) $eligibleDates[(string) $date] = true;
+    foreach ($dateList as $date) {
+        if (personal_expense_is_initial_day($date)) $eligibleDates[$date] = true;
+    }
     if (count($eligibleDates) < count($dateList)) {
         $depositStmt = db()->prepare("SELECT deposit_date, creditor, depositor, worker_id FROM finance_personal_deposits WHERE deposit_date IN ($placeholders)");
         $depositStmt->execute($dateList);
