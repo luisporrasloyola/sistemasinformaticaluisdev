@@ -127,7 +127,8 @@ foreach ($grouped as $day) {
 
 $marks = array_map(static function (array $row) use ($orderedSegmentIds): array {
     return [
-        'date'=>date('d/m/Y',strtotime((string)$row['mark_date'])),
+        'date'=>date('d/m/Y',strtotime((string)$row['marked_at'])),
+        'work_date'=>date('d/m/Y',strtotime((string)$row['mark_date'])),
         'time'=>date('H:i',strtotime((string)$row['marked_at'])),
         'type'=>$row['mark_type']==='entrada'?'Entrada':'Salida',
         'worker'=>(string)$row['full_name'],

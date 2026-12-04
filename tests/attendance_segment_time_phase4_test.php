@@ -26,7 +26,7 @@ $cases = [
     [['08:00:00','12:30:00'],['13:00:00','15:00:00']],
     [['08:00:00','15:00:00']],
 ];
-$expected = [[360,60,300],[390,60,330],[420,60,360]];
+$expected = [[360,0,360],[390,0,390],[420,0,420]];
 foreach ($cases as $index => $times) {
     $segments = array_map(static fn(array $times): array => $segment(1,'2026-11-25',1,
         '2026-11-25 '.$times[0], '2026-11-25 '.$times[1]), $times);
@@ -35,9 +35,9 @@ foreach ($cases as $index => $times) {
         'Día con pausa o franja de refrigerio incorrecta: caso '.$index);
 }
 $night = attendance_segment_daily_totals([$segment(1,'2026-11-25',2,'2026-11-25 19:00:00','2026-11-26 07:00:00')],$days);
-$check([$night[1]['2026-11-25']['net_minutes'],$night[1]['2026-11-26']['net_minutes']] === [300,360],
-    'El turno nocturno debe repartir 5 h y 6 h netas.');
-$check($night[1]['2026-11-26']['break_minutes'] === 60, 'El refrigerio nocturno pertenece al segundo día.');
+$check([$night[1]['2026-11-25']['net_minutes'],$night[1]['2026-11-26']['net_minutes']] === [300,420],
+    'El turno nocturno reparte 5 h y 7 h sin alcanzar el umbral en ninguna fecha.');
+$check($night[1]['2026-11-26']['break_minutes'] === 0, 'No descontar almuerzo por sumar fechas diferentes.');
 $example = attendance_segment_daily_totals([
     $segment(1,'2026-11-25',1,'2026-11-25 08:00:00','2026-11-25 15:00:00'),
     $segment(1,'2026-11-25',2,'2026-11-25 19:00:00','2026-11-26 07:00:00'),
@@ -45,18 +45,18 @@ $example = attendance_segment_daily_totals([
     $segment(1,'2026-11-26',2,'2026-11-26 19:00:00','2026-11-27 07:00:00'),
 ],$days)[1];
 $check([$example['2026-11-25']['net_minutes'],$example['2026-11-26']['net_minutes'],$example['2026-11-27']['net_minutes']]
-    === [660,1020,360], 'El ejemplo del cliente debe dar 11 h, 17 h y 6 h por fecha.');
+    === [660,1080,420], 'El ejemplo da 11 h, 18 h y 7 h por fecha: máximo un almuerzo por fecha.');
 $year = attendance_segment_daily_totals([$segment(1,'2026-12-31',2,'2026-12-31 19:00:00','2027-01-01 07:00:00')],$days)[1];
-$check(isset($year['2026-12-31'],$year['2027-01-01']) && $year['2027-01-01']['net_minutes']===360,
+$check(isset($year['2026-12-31'],$year['2027-01-01']) && $year['2027-01-01']['net_minutes']===420,
     'El cruce de año debe conservar el trabajo del 1 de enero.');
 $leap = attendance_segment_daily_totals([$segment(1,'2028-02-29',2,'2028-02-29 19:00:00','2028-03-01 07:00:00')],$days)[1];
-$check($leap['2028-02-29']['net_minutes']===300 && $leap['2028-03-01']['net_minutes']===360,
+$check($leap['2028-02-29']['net_minutes']===300 && $leap['2028-03-01']['net_minutes']===420,
     'El cruce de febrero bisiesto a marzo debe conservar ambos días.');
 $none = attendance_segment_daily_totals([$segment(1,'2026-11-25',3,'2026-11-25 08:00:00','2026-11-25 15:00:00')],$days)[1]['2026-11-25'];
-$check($none['net_minutes']===360 && !$none['break_pending'], 'El descuento fijo también se aplica sin franja configurada.');
+$check($none['net_minutes']===420 && !$none['break_pending'], 'Una jornada corta no descuenta almuerzo.');
 $pending = attendance_segment_daily_totals([$segment(1,'2026-11-25',4,'2026-11-25 08:00:00','2026-11-25 15:00:00')],$days)[1]['2026-11-25'];
-$check(!$pending['break_pending'] && $pending['break_minutes']===60 && $pending['net_minutes']===360,
-    'Un horario histórico aplica el almuerzo fijo sin pedir configuración.');
+$check(!$pending['break_pending'] && $pending['break_minutes']===0 && $pending['net_minutes']===420,
+    'Un horario histórico también respeta el mínimo diario.');
 $partial = [
     $segment(1,'2026-12-01',4,'2026-12-01 14:53:00','2026-12-01 15:19:00'),
     ['worker_id'=>1,'work_date'=>'2026-12-01','schedule_id'=>4,
@@ -65,10 +65,10 @@ $partial = [
 $partialTotals = attendance_segment_daily_totals($partial,$days);
 $partialPairs = attendance_segment_pairs_by_day($partial,$partialTotals)[1]['2026-12-01'];
 $check($partialTotals[1]['2026-12-01']['gross_minutes']===26
-    && $partialTotals[1]['2026-12-01']['break_minutes']===26
-    && $partialTotals[1]['2026-12-01']['net_minutes']===0
+    && $partialTotals[1]['2026-12-01']['break_minutes']===0
+    && $partialTotals[1]['2026-12-01']['net_minutes']===26
     && count($partialPairs)===2 && $partialPairs[1]['exit_time']==='-',
-    'Un tramo corto cerrado descuenta hasta 1 h y el reingreso abierto sigue visible.');
+    'Un tramo corto conserva sus minutos y el reingreso abierto sigue visible.');
 $overlap = attendance_segment_daily_totals([
     $segment(1,'2026-11-25',3,'2026-11-25 08:00:00','2026-11-25 11:00:00'),
     $segment(1,'2026-11-25',3,'2026-11-25 10:00:00','2026-11-25 12:00:00'),
@@ -77,7 +77,7 @@ $check($overlap['gross_minutes']===240, 'Los intervalos solapados no deben dupli
 $seconds = attendance_segment_daily_totals([
     $segment(1,'2026-12-31',3,'2026-12-31 23:59:30','2027-01-01 00:00:30'),
 ],$days)[1];
-$check($seconds['2026-12-31']['break_minutes'] + $seconds['2027-01-01']['break_minutes']===1
-    && $seconds['2026-12-31']['net_minutes'] + $seconds['2027-01-01']['net_minutes']===0,
-    'Un minuto trabajado se descuenta una sola vez, también al cruzar de año.');
+$check($seconds['2026-12-31']['break_minutes'] + $seconds['2027-01-01']['break_minutes']===0
+    && $seconds['2026-12-31']['net_minutes'] + $seconds['2027-01-01']['net_minutes']===1,
+    'Un minuto trabajado se conserva al cruzar de año sin descuento de almuerzo.');
 echo "Phase 4: {$checks} pure interval checks passed.\n";

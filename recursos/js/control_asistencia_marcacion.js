@@ -333,7 +333,7 @@ function initQuickAttendanceMarking() {
             if (marksBody) {
                 marksBody.innerHTML = journeyMarks.length
                     ? journeyMarks.map((mark) => `<tr>
-                        <td>${quickEscapeHtml(mark.date)}</td>
+                        <td>${quickEscapeHtml(mark.date)}${mark.work_date && mark.work_date !== mark.date ? `<small class="d-block text-muted">Jornada del ${quickEscapeHtml(mark.work_date)}</small>` : ''}</td>
                         <td>${quickEscapeHtml(mark.time || '-')}</td>
                         <td class="fw-semibold ${mark.type === 'Entrada' ? 'text-success' : 'text-primary'}">${mark.type}${mark.pair_number ? `<small class="d-block text-muted">Tramo ${Number(mark.pair_number)}</small>` : ''}${mark.administrative ? '<small class="d-block text-primary">Administrativa</small>' : ''}</td>
                         <td>${quickEscapeHtml(mark.worker || '-')}</td>

@@ -853,11 +853,17 @@ function initAttendanceMatrixDetail() {
         if (!cell) return;
         setScheduleEditing(fields.manualScheduleSelect.disabled, cell);
     });
-    const loadCorrectionPairs = async (cell) => {
+    const loadCorrectionPairs = async (cell, selectedEntryId = 0) => {
         const requestId = ++pairRequestSequence;
+        if (manualForm) manualForm.dataset.pairsReady = '0';
         fields.manualEntryMarkId.value = '';
         fields.manualExitMarkId.value = '';
         const exitDay = document.getElementById('matrixManualExitDay');
+        const exitDate = document.getElementById('matrixManualExitDate');
+        const exitDateWrap = document.getElementById('matrixManualExitDateWrap');
+        if (exitDate) { exitDate.disabled = true; exitDate.value = ''; }
+        exitDateWrap?.classList.add('d-none');
+        if (exitDay) { exitDay.disabled = false; exitDay.parentElement.classList.remove('d-none'); }
         if (exitDay) exitDay.value = '0';
         fields.manualPairWrap.classList.add('d-none');
         fields.manualPair.replaceChildren();
@@ -869,10 +875,15 @@ function initAttendanceMatrixDetail() {
             if (!response.ok || !data.ok) throw new Error(data.message || 'No se pudieron cargar los tramos.');
             if (requestId !== pairRequestSequence) return;
             const pairs = data.pairs || [];
-            if (!pairs.length) { manualInitialSnapshot = JSON.stringify(manualSnapshot()); return; }
+            if (!pairs.length) {
+                if (manualForm) manualForm.dataset.pairsReady = '1';
+                manualInitialSnapshot = JSON.stringify(manualSnapshot()); return;
+            }
             pairs.forEach((pair, index) => fields.manualPair.add(new Option(
-                `Tramo ${index + 1}: ${pair.entry_time} → ${pair.exit_time || 'sin salida'}${pair.exit_next_day ? ' (día siguiente)' : ''}`,
+                `Tramo ${index + 1}: ${pair.entry_time} (${(pair.entry_date || '').split('-').reverse().join('/')}) → ${pair.exit_time || 'sin salida'}${pair.exit_date ? ` (${pair.exit_date.split('-').reverse().join('/')})` : ''}`,
                 String(index))));
+            const selectedIndex = pairs.findIndex((pair) => Number(pair.entry_mark_id) === Number(selectedEntryId));
+            if (selectedIndex >= 0) fields.manualPair.value = String(selectedIndex);
             // Una sola pareja también puede cruzar de fecha: mostrar esa información.
             fields.manualPair.disabled = false;
             fields.manualPairWrap.classList.toggle('d-none', pairs.length < 2 && !pairs.some((pair) => pair.exit_next_day));
@@ -883,8 +894,23 @@ function initAttendanceMatrixDetail() {
                 fields.manualEntry.value = pair.entry_time || '';
                 fields.manualExit.value = pair.exit_time || '';
                 if (exitDay) exitDay.value = pair.exit_mark_id && pair.exit_next_day ? '1' : '0';
+                const tomorrow = new Date(`${pair.entry_date}T12:00:00`);
+                tomorrow.setDate(tomorrow.getDate() + 1);
+                const multiDay = !!pair.exit_date && new Date(`${pair.exit_date}T12:00:00`) > tomorrow;
+                if (exitDay) { exitDay.disabled = multiDay; exitDay.parentElement.classList.toggle('d-none', multiDay); }
+                if (exitDate) {
+                    exitDate.disabled = !multiDay;
+                    exitDate.value = multiDay ? pair.exit_date : '';
+                    exitDate.min = pair.entry_date || cell.dataset.dateIso;
+                }
+                exitDateWrap?.classList.toggle('d-none', !multiDay);
                 fields.manualEntryLocation.value = String(pair.entry_location_id || '');
                 fields.manualExitLocation.value = String(pair.exit_location_id || '');
+                const fullDate = (date) => (date || '').split('-').reverse().join('/');
+                fields.entry.textContent = `${pair.entry_time || '-'} · ${fullDate(pair.entry_date)}`;
+                fields.exit.textContent = pair.exit_time ? `${pair.exit_time} · ${fullDate(pair.exit_date)}` : 'Sin salida registrada';
+                fields.entryLocation.textContent = fields.manualEntryLocation.selectedOptions[0]?.textContent || '-';
+                fields.exitLocation.textContent = fields.manualExitLocation.selectedOptions[0]?.textContent || '-';
                 if (fields.manualScheduleSelect && fields.manualScheduleSelect.disabled) {
                     fields.manualScheduleSelect.value = String(pair.schedule_id || '');
                 }
@@ -892,6 +918,7 @@ function initAttendanceMatrixDetail() {
                     if (window.jQuery && jQuery.fn.select2 && jQuery(select).hasClass('select2-hidden-accessible')) jQuery(select).trigger('change.select2');
                 });
                 syncManualLocationRequirements();
+                if (manualForm) manualForm.dataset.pairsReady = '1';
                 manualInitialSnapshot = JSON.stringify(manualSnapshot());
             };
             fields.manualPair.onchange = applyPair;
@@ -904,7 +931,35 @@ function initAttendanceMatrixDetail() {
             }
         }
     };
-    const openDetail = (cell) => {
+    let detailOpenSequence = 0;
+    const openDetail = async (cell, viewedCell = null, selectedEntryId = 0) => {
+        const openRequest = ++detailOpenSequence;
+        if (!viewedCell && cell.dataset.continuationOnly === '1' && fields.manualWorkerId) {
+            try {
+                const pairs = JSON.parse(cell.dataset.segmentPairs || '[]');
+                const pair = pairs.find((item) => Number(item.entry_mark_id) === Number(selectedEntryId)) || pairs[0];
+                if (!pair) throw new Error('No se encontró el tramo de esta fecha. Actualice el dashboard.');
+                const sourceDate = pair.work_date || pair.entry_at.slice(0, 10);
+                let source = Array.from(document.querySelectorAll('.js-attendance-matrix-cell')).find((item) =>
+                    item.dataset.workerId === cell.dataset.workerId && item.dataset.dateIso === sourceDate);
+                if (!source) {
+                    const url = new URL(window.location.href);
+                    url.search = new URLSearchParams({ desde: sourceDate, hasta: sourceDate,
+                        empresa_id: '0', trabajador_id: cell.dataset.workerId, refresh_totals: '1' }).toString();
+                    const response = await fetch(url, { cache: 'no-store' });
+                    if (!response.ok) throw new Error('No se pudo cargar la jornada de inicio.');
+                    const sourceDocument = new DOMParser().parseFromString(await response.text(), 'text/html');
+                    source = Array.from(sourceDocument.querySelectorAll('.js-attendance-matrix-cell')).find((item) =>
+                        item.dataset.workerId === cell.dataset.workerId && item.dataset.dateIso === sourceDate);
+                }
+                if (openRequest !== detailOpenSequence) return;
+                if (!source || source.dataset.manualEnabled !== '1') throw new Error('No se pudo habilitar la corrección de la jornada de inicio. Abra esa fecha para revisar su estado.');
+                return openDetail(source, cell, pair.entry_mark_id);
+            } catch (error) {
+                if (openRequest === detailOpenSequence) Swal.fire('Atención', error.message, 'warning');
+                return;
+            }
+        }
         document.getElementById('matrixClosedReportWarning')?.classList.toggle('d-none', cell.dataset.reportSigned !== '1');
         if (laborRegimeForm) {
             laborRegimeForm._selectedCell = cell;
@@ -914,7 +969,13 @@ function initAttendanceMatrixDetail() {
             laborRegimeReason.value = '';
         }
         if (fields.adminMarkOpen) fields.adminMarkOpen._selectedCell = cell;
-        fields.date.textContent = cell.dataset.date || '';
+        fields.date.textContent = (viewedCell || cell).dataset.date || '';
+        const continuationNotice = document.getElementById('matrixContinuationEditNotice');
+        if (continuationNotice) {
+            continuationNotice.classList.toggle('d-none', !viewedCell);
+            continuationNotice.textContent = viewedCell
+                ? `Fecha consultada: ${viewedCell.dataset.date}. Está corrigiendo el tramo original de la jornada del ${cell.dataset.date}. Los cambios se reflejan en todas las fechas que abarca el tramo.` : '';
+        }
         fields.worker.textContent = cell.dataset.worker || '';
         fields.company.textContent = cell.dataset.company || 'Sin empresa';
         const code = cell.dataset.code || '-';
@@ -923,6 +984,42 @@ function initAttendanceMatrixDetail() {
         fields.status.textContent = isExtraDay ? (cell.dataset.status || 'Día Extra') : (({ A: 'Asistió', T: 'Tarde', F: 'Faltó' })[summaryCode] || cell.dataset.status || 'Sin marcaciones');
         fields.entry.textContent = cell.dataset.entry || '-';
         fields.exit.textContent = cell.dataset.exit || '-';
+        const segmentsPanel = document.getElementById('matrixDetailSegments');
+        if (segmentsPanel) {
+            segmentsPanel.replaceChildren();
+            let pairs = [];
+            try { pairs = JSON.parse((viewedCell || cell).dataset.segmentPairs || '[]'); } catch (_) { /* Sin detalle disponible. */ }
+            segmentsPanel.classList.toggle('d-none', !pairs.length);
+            const stampLabel = (stamp) => {
+                if (!stamp) return 'Sin salida registrada';
+                const [date, time] = stamp.split(' ');
+                return `${date.split('-').reverse().join('/')} ${(time || '').slice(0, 5)}`;
+            };
+            if (pairs.length) {
+                const heading = document.createElement('strong');
+                heading.textContent = 'Tramos que aportan tiempo a esta fecha';
+                segmentsPanel.append(heading);
+                pairs.forEach((pair, index) => {
+                    const line = document.createElement('p');
+                    line.className = 'mt-2 mb-1';
+                    line.textContent = `${index + 1}. Entrada: ${stampLabel(pair.entry_at)} · Salida: ${stampLabel(pair.exit_at)}`;
+                    segmentsPanel.append(line);
+                    if (pair.net_minutes_on_date !== null && pair.net_minutes_on_date !== undefined) {
+                        const net = document.createElement('small');
+                        net.textContent = `Neto en esta fecha: ${Math.floor(pair.net_minutes_on_date / 60)} h ${pair.net_minutes_on_date % 60} min`;
+                        segmentsPanel.append(net);
+                    }
+                });
+                if (!viewedCell && cell.dataset.continuationOnly === '1') {
+                    fields.entry.textContent = 'Continuación de tramo';
+                    fields.exit.textContent = 'Ver fechas del tramo';
+                    const hint = document.createElement('p');
+                    hint.className = 'text-muted mt-2';
+                    hint.textContent = 'Para corregir las marcaciones de este tramo, abra su fecha de entrada. No se registró una nueva entrada en esta fecha.';
+                    segmentsPanel.append(hint);
+                }
+            }
+        }
         fields.entryLocation.textContent = cell.dataset.entryLocation || '-';
         fields.exitLocation.textContent = cell.dataset.exitLocation || '-';
         fields.entrySource?.classList.toggle('d-none', cell.dataset.entryAdministrative !== '1');
@@ -1001,7 +1098,7 @@ function initAttendanceMatrixDetail() {
         fields.adminMarkOpen?.classList.toggle('d-none', cell.dataset.manualLock !== 'today');
         if (fields.addSegmentOpen) {
             fields.addSegmentOpen._selectedCell = cell;
-            fields.addSegmentOpen.classList.toggle('d-none', !manualAllowed
+            fields.addSegmentOpen.classList.toggle('d-none', !!viewedCell || !manualAllowed
                 || !cell.dataset.entry || cell.dataset.entry === '-'
                 || !cell.dataset.exit || cell.dataset.exit === '-');
         }
@@ -1010,7 +1107,9 @@ function initAttendanceMatrixDetail() {
             if (!manualAllowed && fields.manualLockedMessage) {
                 fields.manualLockedMessage.textContent = cell.dataset.manualLock === 'future'
                     ? 'No se pueden registrar correcciones en fechas futuras.'
-                    : 'La jornada actual todavía está en curso.';
+                    : cell.dataset.continuationOnly === '1' ? 'Esta fecha corresponde a la continuación de un tramo registrado en otra jornada.'
+                    : cell.dataset.manualLock === 'today' ? 'La jornada actual todavía está en curso.'
+                    : 'La corrección no está disponible para esta fecha.';
             }
         }
         fields.badge.textContent = isExtraDay ? code : summaryCode;
@@ -1025,7 +1124,7 @@ function initAttendanceMatrixDetail() {
         modal.show();
         if (fields.manualPair) {
             fields.manualPair.disabled = false;
-            loadCorrectionPairs(cell);
+            loadCorrectionPairs(cell, selectedEntryId);
         }
     };
 
@@ -1108,6 +1207,10 @@ function initAttendanceMatrixDetail() {
         manualForm.dataset.bound = '1';
         manualForm.addEventListener('submit', async (event) => {
             event.preventDefault();
+            if (manualForm.dataset.pairsReady === '0') {
+                Swal.fire('Atención', 'Espere a que carguen los tramos. Si la carga falla, cierre y vuelva a abrir el detalle.', 'warning');
+                return;
+            }
             syncManualLocationRequirements();
             const selectedCell = fields.adminMarkOpen?._selectedCell;
             const calendarMode = !!fields.manualCalendarType?.value && !isHolidayAttendanceCorrection();
@@ -1176,9 +1279,64 @@ function initAttendanceMatrixDetail() {
             }
         });
     }
+    const openSegments = (cell) => {
+        const modalNode = document.getElementById('attendanceSegmentsModal');
+        const list = document.getElementById('attendanceSegmentsList');
+        if (!modalNode || !list) return;
+        let pairs = [];
+        try { pairs = JSON.parse(cell.dataset.segmentPairs || '[]'); } catch (_) { return; }
+        const context = document.getElementById('attendanceSegmentsContext');
+        context.textContent = `${cell.dataset.worker} · ${cell.dataset.date} · ${pairs.length} tramo(s)`;
+        const hoursLabel = (value) => {
+            const minutes = Math.max(0, Number(value) || 0);
+            return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min`;
+        };
+        document.getElementById('attendanceSegmentsTotalLabel').textContent = `Total de horas en este día · ${cell.dataset.date}`;
+        document.getElementById('attendanceSegmentsTotal').textContent = hoursLabel(cell.dataset.segmentNetMinutes);
+        document.getElementById('attendanceSegmentsGross').textContent = `Acumulado bruto: ${hoursLabel(cell.dataset.segmentGrossMinutes)}`;
+        document.getElementById('attendanceSegmentsLunch').textContent = `Almuerzo descontado: ${hoursLabel(cell.dataset.segmentLunchMinutes)}`;
+        document.getElementById('attendanceSegmentsPending').classList.toggle('d-none', !pairs.some((pair) => !pair.exit_at));
+        list.replaceChildren();
+        const append = (parent, tag, text, className = '') => {
+            const node = document.createElement(tag);
+            node.textContent = text;
+            node.className = className;
+            parent.append(node);
+            return node;
+        };
+        const stamp = (value) => {
+            if (!value) return 'Sin salida registrada';
+            const [date, time] = value.split(' ');
+            return `${date.split('-').reverse().join('/')} ${(time || '').slice(0, 5)}`;
+        };
+        pairs.forEach((pair, index) => {
+            const card = document.createElement('section');
+            card.className = 'attendance-segment-card';
+            append(card, 'h6', `Tramo ${index + 1} · ${pair.exit_at ? 'Cerrado' : 'Abierto'}`);
+            append(card, 'p', `Entrada: ${stamp(pair.entry_at)}`, 'mb-1 fw-semibold');
+            append(card, 'p', `Lugar: ${pair.entry_location || 'No registrado'}`, 'small text-muted mb-2');
+            append(card, 'p', `Salida: ${stamp(pair.exit_at)}`, 'mb-1 fw-semibold');
+            append(card, 'p', `Lugar: ${pair.exit_location || 'No registrado'}`, 'small text-muted mb-2');
+            const net = pair.net_minutes_on_date;
+            append(card, 'p', net === null || net === undefined ? 'Horas netas: pendientes de cierre'
+                : `Neto del ${cell.dataset.date}: ${Math.floor(net / 60)} h ${net % 60} min`, 'mb-1 text-primary fw-semibold');
+            if (pair.entry_at.slice(0, 10) !== cell.dataset.dateIso || (pair.exit_at && pair.exit_at.slice(0, 10) !== cell.dataset.dateIso)) {
+                append(card, 'p', 'Este tramo abarca otras fechas.', 'attendance-segment-ribbon');
+            }
+            list.append(card);
+        });
+        bootstrap.Modal.getOrCreateInstance(modalNode).show();
+    };
     document.querySelectorAll('.js-attendance-matrix-cell').forEach((cell) => {
+        if (cell.dataset.detailBound === '1') return;
+        cell.dataset.detailBound = '1';
+        cell.querySelector('.js-attendance-segments')?.addEventListener('click', (event) => {
+            event.stopPropagation();
+            openSegments(cell);
+        });
         cell.addEventListener('click', () => openDetail(cell));
         cell.addEventListener('keydown', (event) => {
+            if (event.target !== cell) return;
             if (event.key !== 'Enter' && event.key !== ' ') return;
             event.preventDefault();
             openDetail(cell);

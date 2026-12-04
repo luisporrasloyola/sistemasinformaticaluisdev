@@ -17,6 +17,25 @@ function attendance_report_time(?string $time): string
     return $time ? substr($time, 0, 5) : '-';
 }
 
+/** Fecha real del evento; no confundir con el día de inicio de la jornada. */
+function attendance_report_stamp_date(string $stamp): string
+{
+    return $stamp !== '' ? (new DateTimeImmutable($stamp))->format('d/m/Y') : '-';
+}
+
+/** Distingue una marcación real de la continuidad de un tramo en otra fecha. */
+function attendance_report_pair_display(array $pair, string $date, string $type): array
+{
+    $stamp = (string) ($pair[$type . '_at'] ?? '');
+    if ($stamp === '') return ['time' => '-', 'detail' => 'Sin salida registrada'];
+    $actualDate = substr($stamp, 0, 10);
+    if ($actualDate === $date) {
+        return ['time' => (string) $pair[$type . '_time'], 'detail' => attendance_report_stamp_date($stamp)];
+    }
+    return ['time' => 'Continuación', 'detail' => ($type === 'entry' ? 'Desde ' : 'Hasta ')
+        . attendance_report_stamp_date($stamp) . ' ' . substr($stamp, 11, 5)];
+}
+
 function attendance_report_trips_by_date(array $trips): array
 {
     $byDate = [];
@@ -902,6 +921,8 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 'company' => (string) ($worker['company'] ?? ''),
                 'entry' => attendance_report_time($entry['mark_time'] ?? null),
                 'exit' => attendance_report_time($exit['mark_time'] ?? null),
+                'entry_at' => (string) ($entry['marked_at'] ?? ''),
+                'exit_at' => (string) ($exit['marked_at'] ?? ''),
                 'exit_next_day' => $exit && substr((string) ($exit['marked_at'] ?? ''), 0, 10) > $date,
                 'entry_administrative' => ($entry['location_status'] ?? '') === 'registro_administrativo',
                 'exit_administrative' => ($exit['location_status'] ?? '') === 'registro_administrativo',

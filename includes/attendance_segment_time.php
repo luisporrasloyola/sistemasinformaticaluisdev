@@ -60,8 +60,9 @@ function attendance_segment_subtract(array $work, array $excluded): array
 
 /**
  * Recibe tramos completos y devuelve minutos brutos, refrigerio y netos por trabajador/fecha real.
- * Aplica el descuento anterior de hasta 60 minutos una sola vez por turno fechado,
- * no por cada reingreso. Dos turnos distintos pueden aportar descuento a la misma fecha.
+ * De lunes a viernes aplica 60 minutos una sola vez por fecha al acumular
+ * 510 minutos brutos. Los sábados no descuentan almuerzo.
+ * Los domingos conservan el tratamiento anterior por turno.
  * La asignación central del descuento solo sirve para clasificar extras; no representa
  * una hora real de almuerzo ni requiere una franja configurada.
  */
@@ -121,6 +122,21 @@ function attendance_segment_daily_totals(array $segments, array $scheduleDays): 
             $actual = attendance_segment_union($intervals);
             $grossSeconds = attendance_segment_seconds($actual);
             $breakWindows = attendance_segment_union($breaks[$worker][$date] ?? []);
+            $weekday = (int) (new DateTimeImmutable($date))->format('N');
+            if ($weekday <= 6) {
+                $breakWindows = [];
+                $remaining = $weekday <= 5 && $grossSeconds >= 510 * 60 ? 3600 : 0;
+                $middle = intdiv($grossSeconds - $remaining, 2);
+                foreach ($actual as [$start, $end]) {
+                    if ($remaining === 0) break;
+                    if ($middle >= $end - $start) { $middle -= $end - $start; continue; }
+                    $cutStart = $start + $middle;
+                    $cutEnd = min($end, $cutStart + $remaining);
+                    $breakWindows[] = [$cutStart, $cutEnd];
+                    $remaining -= $cutEnd - $cutStart;
+                    $middle = 0;
+                }
+            }
             $breakSeconds = attendance_segment_intersection_seconds($actual, $breakWindows);
             $netIntervals = attendance_segment_subtract($actual, $breakWindows);
             // Conservar los segundos sobrantes al cruzar medianoche para no perder minutos.
@@ -150,7 +166,6 @@ function attendance_segment_records_for_period(PDO $pdo, array $workerIds, strin
 {
     $workerIds = array_values(array_unique(array_filter(array_map('intval', $workerIds))));
     if (!$workerIds) return [];
-    $previous = (new DateTimeImmutable($from))->modify('-1 day')->format('Y-m-d');
     $records = [];
     foreach (array_chunk($workerIds, 400) as $chunk) {
         $marks = implode(',', array_fill(0, count($chunk), '?'));
@@ -164,10 +179,10 @@ function attendance_segment_records_for_period(PDO $pdo, array $workerIds, strin
             LEFT JOIN attendance_marks x ON x.id=s.exit_mark_id
             LEFT JOIN attendance_locations le ON le.id=e.location_id
             LEFT JOIN attendance_locations lx ON lx.id=x.location_id
-            WHERE s.worker_id IN ($marks) AND s.work_date BETWEEN ? AND ?
+            WHERE s.worker_id IN ($marks) AND s.work_date <= ?
               AND (x.marked_at >= ? OR (x.id IS NULL AND s.work_date >= ?))
             ORDER BY s.worker_id,e.marked_at,s.entry_mark_id");
-        $stmt->execute([...$chunk, $previous, $to, $from . ' 00:00:00', $from]);
+        $stmt->execute([...$chunk, $to, $from . ' 00:00:00', $from]);
         array_push($records, ...$stmt->fetchAll(PDO::FETCH_ASSOC));
     }
     return $records;

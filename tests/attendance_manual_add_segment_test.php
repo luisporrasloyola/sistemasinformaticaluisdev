@@ -68,9 +68,9 @@ try {
         'La segunda entrada y salida forman una pareja nueva.');
     $report = attendance_report_build('2026-11-25','2026-11-25',$workerId);
     $row = $report['individual_rows'][0];
-    $check(count($row['mark_pairs'])===2 && $row['worked_minutes']===300
-        && $row['lunch_deduction_minutes']===60,
-        'El reporte suma 3 h + 3 h menos una sola hora de almuerzo.');
+    $check(count($row['mark_pairs'])===2 && $row['worked_minutes']===360
+        && $row['lunch_deduction_minutes']===0,
+        'El reporte suma 6 h sin almuerzo porque no alcanza 9 h 30 min brutas.');
     $audit = $pdo->prepare('SELECT COUNT(*) FROM attendance_manual_adjustments WHERE worker_id=?');
     $audit->execute([$workerId]);
     $check((int)$audit->fetchColumn()===2, 'Las dos marcaciones nuevas quedan auditadas.');

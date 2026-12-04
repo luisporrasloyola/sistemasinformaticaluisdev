@@ -83,21 +83,21 @@ try {
     $check($base['2026-11-25']['exit']==='07:00' && $base['2026-11-25']['exit_next_day']
         && $base['2026-11-25']['state_key']==='attended',
         'La última salida nocturna es la real y se evalúa con su propio horario.');
-    $check($base['2026-11-26']['worked_minutes']===1020
-        && $base['2026-11-26']['accumulation_overtime_minutes']===510
-        && $base['2026-11-26']['overtime_minutes']===510,
-        'El 26: 17 h netas y 8 h 30 min extras por acumulación.');
-    $check($base['2026-11-27']['worked_minutes']===360
+    $check($base['2026-11-26']['worked_minutes']===1080
+        && $base['2026-11-26']['accumulation_overtime_minutes']===570
+        && $base['2026-11-26']['overtime_minutes']===570,
+        'El 26: 18 h netas y 9 h 30 min extras por acumulación.');
+    $check($base['2026-11-27']['worked_minutes']===420
         && $base['2026-11-27']['overtime_minutes']===0,
-        'El 27: 6 h de madrugada, sin extra antes de la base.');
+        'El 27: 7 h de madrugada, sin extra antes de la base.');
     $check($base['2026-11-25']['lunch_deduction_minutes']===60
-        && $base['2026-11-26']['lunch_deduction_minutes']===120
-        && $base['2026-11-27']['lunch_deduction_minutes']===60,
-        'Cada turno descuenta una sola hora: 1 h el 25, 2 h el 26 y 1 h el 27.');
+        && $base['2026-11-26']['lunch_deduction_minutes']===60
+        && $base['2026-11-27']['lunch_deduction_minutes']===0,
+        'Cada fecha descuenta como máximo 1 h: 1 h el 25, 1 h el 26 y ninguna el 27.');
     $ledger = attendance_report_hours_ledger($baseReport['daily_classification'],
         '2026-11','2026-11',120,'2026-11-30',[],['2026-11'=>60],['2026-11'=>30]);
-    $check($ledger['2026-11']['accumulation_overtime_minutes']===660
-        && $ledger['2026-11']['closing_minutes']===750,
+    $check($ledger['2026-11']['accumulation_overtime_minutes']===720
+        && $ledger['2026-11']['closing_minutes']===810,
         'HEMP + extras - compras + descuentos debe conservar la fórmula actual.');
     $pdo->prepare('INSERT INTO attendance_hour_purchases
         (purchase_date,purchase_unit,quantity_decimal,hours_decimal,hourly_rate,total_amount,purchased_minutes,worker_id)
@@ -109,25 +109,25 @@ try {
         $baseReport['daily_classification']);
     $check($storedLedger['current']['purchased_minutes']===60
         && $storedLedger['current']['discounted_minutes']===30
-        && $storedLedger['current']['closing_minutes']===630,
+        && $storedLedger['current']['closing_minutes']===690,
         'El libro real incorpora compras y descuentos ficticios sin duplicar extras.');
     $canjeDays = $baseReport['daily_classification'];
     $canjeDays[] = ['date'=>'2026-11-28','calendar_type'=>'rest','rest_kind'=>'hours','rest_justified'=>false];
     $withCanje = attendance_report_hours_ledger($canjeDays,'2026-11','2026-11',120,
         '2026-11-30',[],['2026-11'=>60],['2026-11'=>30]);
     $check($withCanje['2026-11']['redeemed_minutes']===360
-        && $withCanje['2026-11']['closing_minutes']===390,
+        && $withCanje['2026-11']['closing_minutes']===450,
         'El canje del sábado conserva 6 h, diferente de la base laboral de 5 h.');
     $pdo->prepare("INSERT INTO attendance_extra_days(worker_id,work_date,day_type)
         VALUES(?,'2026-11-26','extra'),(?,'2026-11-27','extra')")
         ->execute([$worker,$worker]);
     $de = $rowsFor(attendance_report_build('2026-11-25','2026-11-27',$worker));
-    $check($de['2026-11-26']['extra_day_minutes']===1020
+    $check($de['2026-11-26']['extra_day_minutes']===1080
         && $de['2026-11-26']['accumulation_overtime_minutes']===0,
-        'DE sustituye las extras ordinarias por las 17 h netas.');
-    $check($de['2026-11-27']['extra_day_minutes']===360
+        'DE sustituye las extras ordinarias por las 18 h netas.');
+    $check($de['2026-11-27']['extra_day_minutes']===420
         && $de['2026-11-27']['state_key']==='extra_day',
-        'DE del día receptor nocturno reconoce sus 6 h aun sin nueva marcación.');
+        'DE del día receptor nocturno reconoce sus 7 h aun sin nueva marcación.');
     $pdo->prepare("INSERT INTO attendance_worked_hour_doublings(worker_id,work_date)
         VALUES(?,'2026-11-25'),(?,'2026-11-26'),(?,'2026-11-27')")
         ->execute([$worker,$worker,$worker]);
@@ -135,11 +135,11 @@ try {
     $check($doubled['2026-11-25']['accumulation_overtime_minutes']===300
         && $doubled['2026-11-25']['worked_minutes']===660,
         '×2 duplica el exceso ordinario sin duplicar las horas trabajadas.');
-    $check($doubled['2026-11-26']['overtime_minutes']===2040
-        && $doubled['2026-11-26']['worked_minutes']===1020,
+    $check($doubled['2026-11-26']['overtime_minutes']===2160
+        && $doubled['2026-11-26']['worked_minutes']===1080,
         '×2 duplica DE pero no las horas trabajadas.');
-    $check($doubled['2026-11-27']['overtime_minutes']===720
-        && $doubled['2026-11-27']['worked_minutes']===360,
+    $check($doubled['2026-11-27']['overtime_minutes']===840
+        && $doubled['2026-11-27']['worked_minutes']===420,
         '×2 también se aplica al DE recibido desde el turno nocturno.');
     $pdo->prepare('DELETE FROM attendance_worked_hour_doublings WHERE worker_id=?')->execute([$worker]);
     $pdo->prepare('DELETE FROM attendance_extra_days WHERE worker_id=?')->execute([$worker]);
@@ -156,7 +156,7 @@ try {
         VALUES ('2026-11-27','2026-11-27','holiday',?,'worker',NULL,?,1)")
         ->execute([$token,$worker]);
     $holidaySpill = $rowsFor(attendance_report_build('2026-11-27','2026-11-27',$worker));
-    $check($holidaySpill['2026-11-27']['worked_minutes']===360
+    $check($holidaySpill['2026-11-27']['worked_minutes']===420
         && !empty($holidaySpill['2026-11-27']['holiday_cross_date_review'])
         && $holidaySpill['2026-11-27']['holiday_overtime_minutes']===0,
         'El feriado nocturno cruzado se señala para revisión sin inventar crédito.');
@@ -193,4 +193,4 @@ $statement = $pdo->prepare('SELECT COUNT(*) FROM attendance_schedules WHERE name
 $statement->execute([$token.'_%']);
 $check((int) $statement->fetchColumn()===0, 'Los horarios ficticios deben revertirse.');
 echo "Phase 5 report: {$checks} integration checks passed; fixtures rolled back.\n";
-echo "Ejemplo: 25/11 11 h netas y 2 h 30 min extras; 26/11 17 h netas y 8 h 30 min extras; 27/11 6 h netas.\n";
+echo "Ejemplo: 25/11 11 h netas y 2 h 30 min extras; 26/11 18 h netas y 9 h 30 min extras; 27/11 7 h netas.\n";

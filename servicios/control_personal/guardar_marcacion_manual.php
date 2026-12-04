@@ -37,6 +37,8 @@ $exitTime = trim((string) ($_POST['exit_time'] ?? ''));
 $selectedEntryMarkId = max(0, (int) ($_POST['entry_mark_id'] ?? 0));
 $selectedExitMarkId = max(0, (int) ($_POST['exit_mark_id'] ?? 0));
 $exitDayOffset = (string) ($_POST['exit_day_offset'] ?? '');
+$explicitExitDate = trim((string) ($_POST['exit_date'] ?? ''));
+if ($explicitExitDate !== '' && !manual_valid_date($explicitExitDate)) manual_response(['ok' => false, 'message' => 'La fecha de salida no es válida.'], 422);
 if (!in_array($exitDayOffset, ['', '0', '1'], true)) manual_response(['ok' => false, 'message' => 'Seleccione un día de salida válido.'], 422);
 $reason = trim((string) ($_POST['reason'] ?? ''));
 $requestedLaborRegime = trim((string) ($_POST['labor_regime'] ?? ''));
@@ -205,21 +207,26 @@ if ($selectedExitMarkId > 0) {
 }
 $exitFallsNextDay = $exitDayOffset !== '' ? $exitDayOffset === '1'
     : ($selectedExitNextDay || ($overnightSchedule && $exitTime < substr($officialEntry, 0, 5)));
+if ($explicitExitDate !== '') {
+    if ($explicitExitDate < $markDate) manual_response(['ok' => false, 'message' => 'La fecha de salida no puede ser anterior a la entrada.'], 422);
+    $exitFallsNextDay = $explicitExitDate > $markDate;
+}
 if ($entryTime !== '' && $exitTime !== '' && $exitTime <= $entryTime && !$exitFallsNextDay) {
     manual_response(['ok' => false, 'message' => 'La hora de salida no puede ser anterior a la entrada en este horario.'], 422);
 }
+$exitMarkDate = $markDate;
 if ($exitTime !== '') {
     $exitMarkDate = $exitFallsNextDay
         ? (new DateTimeImmutable($markDate))->modify('+1 day')->format('Y-m-d') : $markDate;
+    if ($explicitExitDate !== '') $exitMarkDate = $explicitExitDate;
     if ($exitMarkDate . ' ' . $exitTime > date('Y-m-d H:i')) {
         manual_response(['ok' => false, 'message' => 'La hora de salida corregida no puede ser futura.'], 422);
     }
 }
 
-$saveMark = static function (string $type, string $time, int $locationId) use ($pdo, $workerId, $markDate, $assignment, $program, $scheduleId, $officialEntry, $officialExit, $overnightSchedule, $exitFallsNextDay, $reason, $actorId, $actorName, $attendanceResult, $sameDay, $allowTodayExit, $requestedScheduleId, $markedScheduleId, $projectProvided, $projectId, $selectedEntryMarkId, $selectedExitMarkId): int {
+$saveMark = static function (string $type, string $time, int $locationId) use ($pdo, $workerId, $markDate, $assignment, $program, $scheduleId, $officialEntry, $officialExit, $overnightSchedule, $exitFallsNextDay, $exitMarkDate, $reason, $actorId, $actorName, $attendanceResult, $sameDay, $allowTodayExit, $requestedScheduleId, $markedScheduleId, $projectProvided, $projectId, $selectedEntryMarkId, $selectedExitMarkId): int {
     $normalized = $time . ':00';
-    $markedAtDate = $type === 'salida' && $exitFallsNextDay
-        ? (new DateTimeImmutable($markDate))->modify('+1 day')->format('Y-m-d') : $markDate;
+    $markedAtDate = $type === 'salida' ? ($exitMarkDate ?? $markDate) : $markDate;
     $markedAt = $markedAtDate . ' ' . $normalized;
     $scheduledExitAt = $markDate . ' ' . $officialExit;
     if ($overnightSchedule) $scheduledExitAt = (new DateTimeImmutable($markDate))->modify('+1 day')->format('Y-m-d') . ' ' . $officialExit;
@@ -322,6 +329,7 @@ try {
             } elseif ($mark['mark_type'] === 'salida') {
                 $exitDate = ($exitTime !== '' ? $exitFallsNextDay : ($overnightSchedule && (string) $mark['mark_time'] < $officialEntry))
                     ? (new DateTimeImmutable($markDate))->modify('+1 day')->format('Y-m-d') : $markDate;
+                if ($exitTime !== '') $exitDate = $exitMarkDate;
                 $scheduledExitDate = $overnightSchedule
                     ? (new DateTimeImmutable($markDate))->modify('+1 day')->format('Y-m-d') : $markDate;
                 $newStatus = $exitDate . ' ' . $mark['mark_time'] >= $scheduledExitDate . ' ' . $officialExit
@@ -332,6 +340,7 @@ try {
             }
             $actualMarkDate = $mark['mark_type'] === 'salida' && ($exitTime !== '' ? $exitFallsNextDay : ($overnightSchedule && (string) $mark['mark_time'] < $officialEntry))
                 ? (new DateTimeImmutable($markDate))->modify('+1 day')->format('Y-m-d') : $markDate;
+            if ($mark['mark_type'] === 'salida' && $exitTime !== '') $actualMarkDate = $exitMarkDate;
             $updateSchedule->execute(['schedule' => $requestedScheduleId, 'marked_at' => $actualMarkDate . ' ' . $mark['mark_time'], 'schedule_status' => $newStatus, 'final_status' => $newStatus, 'id' => (int) $mark['id']]);
             $auditSchedule->execute([
                 'mark' => (int) $mark['id'], 'worker' => $workerId, 'date' => $markDate,

@@ -105,9 +105,9 @@ try {
     $decDay = $december['individual_rows'][0];
     $check(count($novDay['mark_pairs']) === 3 && $novDay['worked_minutes'] === 540,
         'Detalle de noviembre: tres parejas y 9 h netas.');
-    $check(count($decDay['mark_pairs']) === 1 && $decDay['worked_minutes'] === 240
+    $check(count($decDay['mark_pairs']) === 1 && $decDay['worked_minutes'] === 300
         && $decDay['mark_pairs'][0]['starts_previous_day'],
-        'Detalle de diciembre: 4 h netas del turno previo tras descontar refrigerio.');
+        'Detalle de diciembre: 5 h netas del turno previo sin alcanzar el umbral de almuerzo.');
     $check($novDay['accumulation_overtime_minutes'] === 30 && $decDay['accumulation_overtime_minutes'] === 0,
         'La acumulación diaria concede 30 min en noviembre y ninguna extra en diciembre.');
 
@@ -116,7 +116,7 @@ try {
     $check($novBook['current']['worked_minutes'] === 540 && $novBook['current']['closing_minutes'] === 0
         && $novBook['current']['purchased_minutes'] === 60 && $novBook['current']['discounted_minutes'] === 30,
         'Noviembre: 30 min extras − 60 comprados + 30 descontados = 0 min vigentes.');
-    $check($decBook['current']['opening_minutes'] === 0 && $decBook['current']['worked_minutes'] === 240
+    $check($decBook['current']['opening_minutes'] === 0 && $decBook['current']['worked_minutes'] === 300
         && $decBook['current']['closing_minutes'] === 0,
         'Diciembre recibe el saldo anterior y cuatro horas trabajadas sin nuevas extras.');
 
@@ -126,7 +126,7 @@ try {
     include __DIR__ . '/../modulos/control_personal/reporte_asistencias.php';
     $screen = (string) ob_get_clean();
     $check(str_contains($screen, '1. 08:00') && str_contains($screen, '2. 15:00')
-        && str_contains($screen, '3. 20:00') && str_contains($screen, '3. 05:00'),
+        && str_contains($screen, '3. 20:00') && str_contains($screen, '3. Continuación') && str_contains($screen, 'Hasta 01/12/2026 05:00'),
         'La pantalla muestra las tres parejas alineadas.');
     $check(!str_contains($screen, 'Configure el refrigerio')
         && !str_contains($screen, 'sin franja de refrigerio configurada'),
@@ -142,7 +142,7 @@ try {
     $check(str_starts_with($pdfBinary, '%PDF-') && strlen($pdfBinary) > 1000,
         'El PDF se genera con el trabajador ficticio.');
     $check(str_contains($pdfHtml, '1. 08:00') && str_contains($pdfHtml, '2. 15:00')
-        && str_contains($pdfHtml, '3. 20:00') && str_contains($pdfHtml, '3. 05:00'),
+        && str_contains($pdfHtml, '3. 20:00') && str_contains($pdfHtml, '3. Continuación (Hasta 01/12/2026 05:00)'),
         'El contenido enviado al generador PDF conserva las tres parejas.');
     $check(str_contains($pdfHtml, attendance_report_hours_label(0))
         && str_contains($pdfHtml, attendance_report_minutes_label(540)),
@@ -161,8 +161,8 @@ try {
         $number = (int) $row->getAttribute('r');
         if (phase7_cell($xpath, 'A' . $number) === '30/11/2026') { $detailRow = $number; break; }
     }
-    $check($detailRow > 0 && phase7_cell($xpath, 'H' . $detailRow) === "1. 08:00\n2. 15:00\n3. 20:00"
-        && phase7_cell($xpath, 'I' . $detailRow) === "1. 11:00\n2. 18:00\n3. 05:00 (día siguiente)",
+    $check($detailRow > 0 && phase7_cell($xpath, 'H' . $detailRow) === "1. 08:00 (30/11/2026)\n2. 15:00 (30/11/2026)\n3. 20:00 (30/11/2026)"
+        && phase7_cell($xpath, 'I' . $detailRow) === "1. 11:00 (30/11/2026)\n2. 18:00 (30/11/2026)\n3. Continuación (Hasta 01/12/2026 05:00)",
         'Excel: entradas y salidas mantienen la misma alineación.');
     $check(str_contains(phase7_cell($xpath, 'L' . $detailRow), attendance_report_minutes_label(540))
         && phase7_cell($xpath, 'B18') === attendance_report_hours_label(0),
@@ -172,16 +172,16 @@ try {
     ob_start();
     include __DIR__ . '/../modulos/control_personal/reporte_asistencias.php';
     $decScreen = (string) ob_get_clean();
-    $check(str_contains($decScreen, 'día anterior') && str_contains($decScreen, '1. 20:00')
-        && str_contains($decScreen, '1. 05:00') && str_contains($decScreen, attendance_report_minutes_label(240)),
-        'La pantalla de diciembre muestra el tramo recibido y sus cuatro horas netas.');
+    $check(str_contains($decScreen, '30/11/2026') && !str_contains($decScreen, '(día anterior)') && str_contains($decScreen, '1. Continuación') && str_contains($decScreen, 'Desde 30/11/2026 20:00')
+        && str_contains($decScreen, '1. 05:00') && str_contains($decScreen, attendance_report_minutes_label(300)),
+        'La pantalla de diciembre muestra el tramo recibido y sus cinco horas netas.');
 
     ob_start();
     include __DIR__ . '/../servicios/control_personal/descargar_reporte_asistencia.php';
     $decPdf = (string) ob_get_clean();
     $decPdfHtml = (string) $html;
-    $check(str_starts_with($decPdf, '%PDF-') && str_contains($decPdfHtml, '20:00 (anterior)')
-        && str_contains($decPdfHtml, attendance_report_minutes_label(240))
+    $check(str_starts_with($decPdf, '%PDF-') && str_contains($decPdfHtml, 'Continuación (Desde 30/11/2026 20:00)')
+        && str_contains($decPdfHtml, attendance_report_minutes_label(300))
         && str_contains($decPdfHtml, attendance_report_hours_label(0)),
         'El PDF de diciembre conserva el tramo y saldo mensual.');
 
@@ -192,11 +192,44 @@ try {
     if (!$decSheet->loadXML(phase7_sheet_xml($decXlsx))) throw new RuntimeException('El Excel de diciembre no es válido.');
     $decXpath = new DOMXPath($decSheet);
     $decXpath->registerNamespace('x', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main');
-    $check(phase7_cell($decXpath, 'H26') === '1. 20:00 (día anterior)'
-        && phase7_cell($decXpath, 'I26') === '1. 05:00'
-        && str_contains(phase7_cell($decXpath, 'L26'), attendance_report_minutes_label(240))
+    $check(phase7_cell($decXpath, 'H26') === '1. Continuación (Desde 30/11/2026 20:00)'
+        && phase7_cell($decXpath, 'I26') === '1. 05:00 (01/12/2026)'
+        && str_contains(phase7_cell($decXpath, 'L26'), attendance_report_minutes_label(300))
         && phase7_cell($decXpath, 'B18') === attendance_report_hours_label(0),
         'Excel de diciembre: tramo nocturno, acumulado y saldo correctos.');
+    // Continuación de varios días: el dashboard y un período recortado deben verla.
+    $pdo->prepare("UPDATE attendance_marks SET marked_at='2026-12-04 12:45:00',mark_time='12:45:00' WHERE id=?")
+        ->execute([$exit]);
+    $cutRecords = attendance_segment_records_for_period($pdo, [$workerId], '2026-12-03', '2026-12-03');
+    $check(count($cutRecords) === 1 && $cutRecords[0]['entry_at'] === '2026-11-30 20:00:00',
+        'Un rango que empieza varios días después de la entrada conserva el tramo que lo cruza.');
+    $_GET = ['desde'=>'2026-12-01', 'hasta'=>'2026-12-04', 'empresa_id'=>0, 'trabajador_id'=>$workerId, 'refresh_totals'=>1];
+    ob_start();
+    include __DIR__ . '/../modulos/control_personal/dashboard_asistencia.php';
+    $dashboardHtml = (string) ob_get_clean();
+    $dashboardDoc = new DOMDocument();
+    @$dashboardDoc->loadHTML('<?xml encoding="UTF-8">' . $dashboardHtml);
+    $dashboardXPath = new DOMXPath($dashboardDoc);
+    foreach (['2026-12-01','2026-12-02','2026-12-03','2026-12-04'] as $date) {
+        $node = $dashboardXPath->query('//td[@data-date-iso="' . $date . '"]')->item(0);
+        $check($node instanceof DOMElement && $node->getAttribute('data-code') === 'A'
+            && $node->getAttribute('data-continuation-only') === '1'
+            && $node->getAttribute('data-manual-enabled') === '0',
+            'La continuidad cuenta como asistencia y no crea una marcación nueva: ' . $date);
+        $check(count(json_decode($node->getAttribute('data-segment-pairs'), true, 512, JSON_THROW_ON_ERROR)) === 1,
+            'El modal debe recibir el tramo con sus fechas reales: ' . $date);
+        $check($dashboardXPath->query('.//button[contains(@class,"js-attendance-segments")]', $node)->length === 1,
+            'Cada fecha con tramos muestra un botón independiente para abrir su modal: ' . $date);
+        $detail = json_decode($node->getAttribute('data-segment-pairs'), true, 512, JSON_THROW_ON_ERROR)[0];
+        $check(count($detail) <= 8 && isset($detail['entry_at'], $detail['exit_at'], $detail['entry_location']),
+            'El detalle embebido contiene solo los campos necesarios para los modales.');
+        $check((int) $node->getAttribute('data-segment-net-minutes') === $dashboardSegmentTotals[$workerId][$date]['net_minutes'],
+            'El total del modal usa el neto diario sin sumar redondeos por tramo.');
+    }
+    $check($attendancePeriodTotals['attendances'] === 4 && $attendancePeriodTotals['absences'] === 0,
+        'Los totales reconocen las cuatro fechas de continuidad sin faltas.');
+    $check($dashboardXPath->query('//*[@id="attendanceSegmentsModal"]')->length === 1,
+        'Hay un solo modal de tramos reutilizado por todas las celdas.');
 } finally {
     if (ob_get_level() > 0) ob_end_clean();
     $pdo->rollBack();

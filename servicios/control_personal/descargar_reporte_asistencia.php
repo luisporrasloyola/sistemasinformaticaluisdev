@@ -63,16 +63,16 @@ $markCell = static function (array $row, string $type) use ($h): string {
     if (!empty($row['mark_pairs'])) {
         $lines = [];
         foreach ($row['mark_pairs'] as $index => $pair) {
+            $display = attendance_report_pair_display($pair, (string) $row['date'], $type);
             $lines[] = '<span title="' . $h($pair[$type . '_at'] . ' · ' . $pair[$type . '_location']) . '">'
-                . ($index + 1) . '. ' . $h($pair[$type . '_time'])
-                . ($type === 'entry' && $pair['starts_previous_day'] ? ' (anterior)' : '')
-                . ($type === 'exit' && $pair['ends_next_day'] ? ' (siguiente)' : '')
+                . ($index + 1) . '. ' . $h($display['time'])
+                . ' (' . $h($display['detail']) . ')'
                 . ($pair[$type . '_administrative'] ? ' (Adm.)' : '') . '</span>';
         }
         return implode('<br>', $lines);
     }
     $value = $h($row[$type]);
-    if ($type === 'exit' && !empty($row['exit_next_day'])) $value .= '<br><span class="muted">Día siguiente</span>';
+    if (!empty($row[$type . '_at'])) $value .= '<br><span class="muted">' . $h(attendance_report_stamp_date($row[$type . '_at'])) . '</span>';
     if (!$row[$type . '_administrative']) return $value;
     return $value . '<br><b>Administrativa</b><br><span>Por ' . $h($row[$type . '_administrative_actor'] ?: 'Administrador')
         . '. Motivo: ' . $h($row[$type . '_administrative_reason'] ?: '-') . '</span>';

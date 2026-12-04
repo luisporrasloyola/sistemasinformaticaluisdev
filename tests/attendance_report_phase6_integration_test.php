@@ -59,8 +59,8 @@ try {
     $check($dec['worked_minutes'] === 540 && array_sum(array_column($dec['mark_pairs'], 'net_minutes_on_date')) === 540,
         'Diciembre: 10 h brutas hasta medianoche menos una hora de almuerzo.');
     $check(count($jan['mark_pairs']) === 1 && $jan['mark_pairs'][0]['starts_previous_day']
-        && $jan['worked_minutes'] === 240 && $jan['mark_pairs'][0]['net_minutes_on_date'] === 240,
-        'Enero: 5 h brutas del tramo nocturno menos una hora de almuerzo.');
+        && $jan['worked_minutes'] === 300 && $jan['mark_pairs'][0]['net_minutes_on_date'] === 300,
+        'Enero: 5 h brutas sin descuento al no alcanzar el umbral diario.');
     $check($dec['mark_pairs'][2]['ends_next_day'], 'La salida que cruza de año debe marcarse como día siguiente.');
     attendance_segments_assert_chronology($pdo, $worker, '2026-12-31');
     $check(true, 'Los tres tramos originales no se superponen.');

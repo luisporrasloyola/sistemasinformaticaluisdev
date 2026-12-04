@@ -60,15 +60,15 @@ try {
         '31 de diciembre: 11 h brutas menos una hora de almuerzo, sin contar pausas.');
     $january = attendance_report_build('2027-01-01','2027-01-01',$worker);
     $janRow = array_values(array_filter($january['individual_rows'],static fn(array $r): bool => $r['date']==='2027-01-01'));
-    $check(count($janRow)===1 && $janRow[0]['worked_minutes']===360 && $janRow[0]['lunch_deduction_minutes']===60,
-        '1 de enero: 7 h nocturnas menos la franja de 1 h.');
-    $check($january['summary']['worked_minutes']===360, 'El resumen mensual debe incluir el tiempo cruzado desde diciembre.');
+    $check(count($janRow)===1 && $janRow[0]['worked_minutes']===420 && $janRow[0]['lunch_deduction_minutes']===0,
+        '1 de enero: 7 h nocturnas sin alcanzar el umbral de almuerzo.');
+    $check($january['summary']['worked_minutes']===420, 'El resumen mensual debe incluir el tiempo cruzado desde diciembre.');
     $check($janRow[0]['state_key']==='attended' && $janRow[0]['journey_key']==='completed'
         && !empty($janRow[0]['segment_worked']), 'El día receptor debe figurar como asistencia completa.');
     $janDaily = array_values(array_filter($january['daily_classification'],
         static fn(array $day): bool => $day['date']==='2027-01-01'));
     $check(count($janDaily)===1 && $janDaily[0]['worked'] && !$janDaily[0]['pending']
-        && $janDaily[0]['worked_minutes']===360,
+        && $janDaily[0]['worked_minutes']===420,
         'La conciliación diaria debe reconocer el trabajo nocturno sin marca propia.');
     $check(($january['monthly_day_summary']['2027-01']['worked'] ?? 0)===1,
         'El resumen mensual debe contar el día trabajado después de medianoche.');
@@ -88,8 +88,8 @@ try {
         WHERE schedule_id=?")->execute([$schedules['night']]);
     $pendingReport = attendance_report_build('2027-01-01','2027-01-01',$worker);
     $check(!$pendingReport['pending_break_dates']
-        && $pendingReport['individual_rows'][0]['lunch_deduction_minutes']===60,
-        'El turno histórico conserva el almuerzo fijo sin pedir una franja.');
+        && $pendingReport['individual_rows'][0]['lunch_deduction_minutes']===0,
+        'El turno histórico respeta el umbral diario sin pedir una franja.');
 } finally {
     $pdo->rollBack();
 }

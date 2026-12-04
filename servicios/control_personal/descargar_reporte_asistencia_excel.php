@@ -84,14 +84,14 @@ foreach ($rows as $row) {
     $entryRoute = (string) $row['entry_location'];
     foreach ($dayTrips as $trip) $entryRoute .= "\n→ " . (string) $trip['first_destination'];
     $entryLabel = $row['entry'] . ($row['entry_administrative'] ? ' | Administrativa; por ' . ($row['entry_administrative_actor'] ?: 'Administrador') . '; motivo: ' . ($row['entry_administrative_reason'] ?: '-') : '');
-    $exitLabel = $row['exit'] . (!empty($row['exit_next_day']) ? ' | Día siguiente' : '') . ($row['exit_administrative'] ? ' | Administrativa; por ' . ($row['exit_administrative_actor'] ?: 'Administrador') . '; motivo: ' . ($row['exit_administrative_reason'] ?: '-') : '');
+    $exitLabel = $row['exit'] . (!empty($row['exit_at']) ? ' | ' . attendance_report_stamp_date($row['exit_at']) : '') . ($row['exit_administrative'] ? ' | Administrativa; por ' . ($row['exit_administrative_actor'] ?: 'Administrador') . '; motivo: ' . ($row['exit_administrative_reason'] ?: '-') : '');
     if (!empty($row['mark_pairs'])) {
         $entryLabel = implode("\n", array_map(static fn(array $pair, int $index): string =>
-            ($index + 1) . '. ' . $pair['entry_time'] . ($pair['starts_previous_day'] ? ' (día anterior)' : '')
+            ($index + 1) . '. ' . attendance_report_pair_display($pair, (string) $row['date'], 'entry')['time'] . ' (' . attendance_report_pair_display($pair, (string) $row['date'], 'entry')['detail'] . ')'
             . ($pair['entry_administrative'] ? ' (Administrativa)' : ''),
             $row['mark_pairs'], array_keys($row['mark_pairs'])));
         $exitLabel = implode("\n", array_map(static fn(array $pair, int $index): string =>
-            ($index + 1) . '. ' . $pair['exit_time'] . ($pair['ends_next_day'] ? ' (día siguiente)' : '')
+            ($index + 1) . '. ' . attendance_report_pair_display($pair, (string) $row['date'], 'exit')['time'] . ' (' . attendance_report_pair_display($pair, (string) $row['date'], 'exit')['detail'] . ')'
             . ($pair['exit_administrative'] ? ' (Administrativa)' : ''),
             $row['mark_pairs'], array_keys($row['mark_pairs'])));
     }
