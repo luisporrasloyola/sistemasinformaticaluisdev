@@ -182,28 +182,61 @@ function attendance_segments_marks_between(PDO $pdo, int $workerId, string $from
     return $stmt->fetchAll(PDO::FETCH_ASSOC);
 }
 
-/** Verifica que una corrección no invierta ni solape parejas del trabajador. */
+/**
+ * Valida la jornada corregida y sus cruces con jornadas vecinas.
+ * Un conflicto exclusivamente entre registros vecinos no pertenece a esta corrección.
+ * El llamador mantiene el bloqueo del trabajador y revierte ante cualquier excepción.
+ */
 function attendance_segments_assert_chronology(PDO $pdo, int $workerId, string $workDate): void
 {
     if (!attendance_segments_schema_available($pdo)) return;
     $from = (new DateTimeImmutable($workDate))->modify('-1 day')->format('Y-m-d');
     $to = (new DateTimeImmutable($workDate))->modify('+1 day')->format('Y-m-d');
-    $stmt = $pdo->prepare('SELECT e.marked_at AS entry_at,x.marked_at AS exit_at
+    $stmt = $pdo->prepare('SELECT s.work_date,e.marked_at AS entry_at,x.marked_at AS exit_at
         FROM attendance_work_segments s
         JOIN attendance_marks e ON e.id=s.entry_mark_id
         LEFT JOIN attendance_marks x ON x.id=s.exit_mark_id
         WHERE s.worker_id=? AND s.work_date BETWEEN ? AND ?
         ORDER BY e.marked_at,e.id');
     $stmt->execute([$workerId, $from, $to]);
-    $previousExit = null;
-    $openSeen = false;
+    $previous = null;
+    $previousTarget = null;
+    $open = null;
+    $openTarget = null;
+    $formatTime = static fn(string $stamp): string => (new DateTimeImmutable($stamp))->format('d/m/Y H:i');
     foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $segment) {
         $entry = (string) $segment['entry_at'];
         $exit = $segment['exit_at'] === null ? null : (string) $segment['exit_at'];
-        if ($openSeen) throw new DomainException('Cierre el tramo abierto antes de corregir los siguientes.');
-        if ($exit !== null && $exit <= $entry) throw new DomainException('La salida debe ser posterior a la entrada de su tramo.');
-        if ($previousExit !== null && $entry < $previousExit) throw new DomainException('Los tramos corregidos no pueden superponerse.');
-        if ($exit === null) { $openSeen = true; continue; }
-        $previousExit = $exit;
+        $isTarget = $segment['work_date'] === $workDate;
+        $pending = $isTarget ? $open : $openTarget;
+        if ($pending !== null) {
+            throw new DomainException('No se puede guardar: existe una entrada del ' . $formatTime($pending['entry_at'])
+                . ' sin salida, anterior al tramo del ' . $formatTime($entry)
+                . '. Complete o corrija ese tramo primero. No se guardaron los cambios.');
+        }
+        if ($exit !== null && $exit <= $entry) {
+            if ($isTarget) {
+                throw new DomainException('No se puede guardar: la salida del ' . $formatTime($exit)
+                    . ' debe ser posterior a la entrada del ' . $formatTime($entry)
+                    . '. Revise las horas y el día de salida. No se guardaron los cambios.');
+            }
+            continue;
+        }
+        // Conservar el cierre más lejano, no solo el último: detecta tramos anidados.
+        $conflict = $isTarget ? $previous : $previousTarget;
+        if ($conflict !== null && $entry < $conflict['exit_at']) {
+            throw new DomainException('No se puede guardar: hay horarios que se cruzan. El tramo del '
+                . $formatTime($entry) . ' a ' . ($exit === null ? 'sin salida' : $formatTime($exit))
+                . ' coincide con el tramo del ' . $formatTime($conflict['entry_at']) . ' a '
+                . $formatTime($conflict['exit_at'])
+                . '. Revise las entradas y salidas de esas fechas. No se guardaron los cambios.');
+        }
+        if ($exit === null) {
+            $open = $segment;
+            if ($isTarget) $openTarget = $segment;
+            continue;
+        }
+        if ($previous === null || $exit > $previous['exit_at']) $previous = $segment;
+        if ($isTarget && ($previousTarget === null || $exit > $previousTarget['exit_at'])) $previousTarget = $segment;
     }
 }
