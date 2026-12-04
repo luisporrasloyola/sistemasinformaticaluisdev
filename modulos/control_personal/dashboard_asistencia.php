@@ -90,6 +90,10 @@ if (!$isValidDate($rangeEnd)) {
 if ($rangeStart > $rangeEnd) {
     [$rangeStart, $rangeEnd] = [$rangeEnd, $rangeStart];
 }
+if (!attendance_report_valid_period($rangeStart, $rangeEnd)) {
+    http_response_code(422);
+    exit('Seleccione un período válido de hasta 366 días.');
+}
 
 $summaryPageSize = 20;
 $filteredDashboardWorkers = array_values(array_filter($dashboardWorkers, static function (array $worker) use ($selectedCompanyId, $selectedWorkerId): bool {
@@ -210,7 +214,7 @@ function dashboard_attendance_incidents(array $worker, ?array $program, ?array $
 }
 
 $calendarEvents = attendance_calendar_events_between($monthStart, $monthEnd);
-$matrixWorkerClause = $hasSummaryCache
+$matrixWorkerClause = ($hasSummaryCache || $personalView)
     ? 'AND w.id IN (' . implode(',', $pageWorkerIds ?: [0]) . ')'
     : '';
 $stmt = db()->prepare("SELECT
@@ -437,7 +441,8 @@ foreach ($matrixRows as $workerId => $worker) {
         $isNonWorkingDay = attendance_calendar_is_non_working_event((string) ($calendarEvent['event_type'] ?? ''));
         $isAssignedPeriod = $scheduleId > 0
             && $assignmentStartDate !== ''
-            && $cellDate >= $assignmentStartDate;
+            && $cellDate >= $assignmentStartDate
+            && ($worker['assignment_valid_until'] === '' || $cellDate <= $worker['assignment_valid_until']);
         $isWeeklyScheduled = isset($scheduleDaysBySchedule[$scheduleId][$weekdayNumber]);
         $isExplicitlyProgrammed = isset($programmedDaysByWorker[(int)$worker['worker_id']][$cellDate]);
         $isScheduledDay = !$isNonWorkingDay && ($isExplicitlyProgrammed || ($isAssignedPeriod && $isWeeklyScheduled));
@@ -699,7 +704,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         $isNonWorkingDay = attendance_calendar_is_non_working_event($calendarEventType);
                         $isAssignedPeriod = $scheduleId > 0
                             && $assignmentStartDate !== ''
-                            && $cellDate >= $assignmentStartDate;
+                            && $cellDate >= $assignmentStartDate
+                            && ($worker['assignment_valid_until'] === '' || $cellDate <= $worker['assignment_valid_until']);
                         $isWeeklyScheduled = isset($scheduleDaysBySchedule[$scheduleId][$weekdayNumber]);
                         $isExplicitlyProgrammed = isset($programmedDaysByWorker[(int)$worker['worker_id']][$cellDate]);
                         $isRestDay = $isAssignedPeriod

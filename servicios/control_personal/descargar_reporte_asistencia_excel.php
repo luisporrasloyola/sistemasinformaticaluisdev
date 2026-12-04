@@ -16,11 +16,8 @@ if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $selectedMonth)) {
     $dateFrom = trim((string) ($_GET['desde'] ?? ''));
     $dateTo = trim((string) ($_GET['hasta'] ?? ''));
 }
-if ($workerId <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo) || $dateFrom > $dateTo) {
+if ($workerId <= 0 || !attendance_report_valid_period($dateFrom, $dateTo)) {
     http_response_code(422); exit('Parámetros del reporte no válidos.');
-}
-if ((new DateTimeImmutable($dateFrom))->diff(new DateTimeImmutable($dateTo))->days > 366) {
-    http_response_code(422); exit('El periodo máximo permitido es de 366 días.');
 }
 
 $report = attendance_report_build($dateFrom, $dateTo, $workerId);

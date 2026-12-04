@@ -10,6 +10,7 @@ require_once __DIR__ . '/attendance_holiday_double.php';
 require_once __DIR__ . '/attendance_extra_day_dates.php';
 require_once __DIR__ . '/attendance_segment_time.php';
 require_once __DIR__ . '/attendance_segment_overtime.php';
+require_once __DIR__ . '/attendance_report_period.php';
 
 function attendance_report_time(?string $time): string
 {

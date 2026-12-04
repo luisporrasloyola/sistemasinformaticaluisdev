@@ -871,7 +871,9 @@ function initAttendanceMatrixDetail() {
             pairs.forEach((pair, index) => fields.manualPair.add(new Option(
                 `Tramo ${index + 1}: ${pair.entry_time} → ${pair.exit_time || 'sin salida'}${pair.exit_next_day ? ' (día siguiente)' : ''}`,
                 String(index))));
-            fields.manualPairWrap.classList.toggle('d-none', pairs.length < 2);
+            // Una sola pareja también puede cruzar de fecha: mostrar esa información.
+            fields.manualPair.disabled = false;
+            fields.manualPairWrap.classList.toggle('d-none', pairs.length < 2 && !pairs.some((pair) => pair.exit_next_day));
             const applyPair = () => {
                 const pair = pairs[Number(fields.manualPair.value)] || pairs[0];
                 fields.manualEntryMarkId.value = String(pair.entry_mark_id);
