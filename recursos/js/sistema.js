@@ -857,6 +857,8 @@ function initAttendanceMatrixDetail() {
         const requestId = ++pairRequestSequence;
         fields.manualEntryMarkId.value = '';
         fields.manualExitMarkId.value = '';
+        const exitDay = document.getElementById('matrixManualExitDay');
+        if (exitDay) exitDay.value = '';
         fields.manualPairWrap.classList.add('d-none');
         fields.manualPair.replaceChildren();
         if (cell.dataset.manualEnabled !== '1') return;
@@ -880,6 +882,7 @@ function initAttendanceMatrixDetail() {
                 fields.manualExitMarkId.value = pair.exit_mark_id ? String(pair.exit_mark_id) : '';
                 fields.manualEntry.value = pair.entry_time || '';
                 fields.manualExit.value = pair.exit_time || '';
+                if (exitDay) exitDay.value = pair.exit_mark_id ? (pair.exit_next_day ? '1' : '0') : '';
                 fields.manualEntryLocation.value = String(pair.entry_location_id || '');
                 fields.manualExitLocation.value = String(pair.exit_location_id || '');
                 if (fields.manualScheduleSelect && fields.manualScheduleSelect.disabled) {

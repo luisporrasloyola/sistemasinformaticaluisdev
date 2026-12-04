@@ -64,6 +64,13 @@ try {
     $validate();
     $check(true, 'Una fecha sin tramos no tiene cruces.');
 
+    // Caso reportado: la hora visible era correcta, pero la fecha de salida no.
+    $reject([['2026-12-02', '2026-12-02 07:30:00', '2026-12-03 17:30:00'], $target],
+        ['02/12/2026 07:30', '03/12/2026 17:30']);
+    $pdo->exec("UPDATE attendance_marks SET marked_at='2026-12-02 17:30:00' WHERE id=2");
+    $validate();
+    $check(true, 'Corregir la fecha de salida del 02/12 permite guardar el 03/12 sin eliminar la validación.');
+
     // Reproduce el falso bloqueo original: 03/12 vacío y cruces solo en 02/12.
     $load([$neighborA, $neighborB]);
     $validate();
