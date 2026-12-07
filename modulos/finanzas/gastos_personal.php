@@ -37,7 +37,9 @@ function personal_expense_deposit_is_worker(array $deposit, int $workerId, array
     return $resolvedNames[$creditor] === $workerId;
 }
 
-/** Arrastra el cierre mensual hasta el período consultado; un saldo guardado reinicia ese mes. */
+/** Noviembre de 2026 inicia un libro independiente de octubre.
+ * Desde ese inicio, arrastra cierres mensuales; un saldo manual reinicia su mes.
+ */
 function personal_balance_ledger(int $workerId, array $visibleDates, array $requestedMonths = []): array
 {
     $months = array_values(array_unique(array_merge(
@@ -49,17 +51,23 @@ function personal_balance_ledger(int $workerId, array $visibleDates, array $requ
     $firstMonth = $months[0] . '-01';
     $lastMonth = end($months);
     $lastDate = date('Y-m-t', strtotime($lastMonth . '-01'));
+    $ledgerResetDate = '2026-11-01';
+    $afterReset = $firstMonth >= $ledgerResetDate;
 
     $opening = [];
     $stmt = db()->prepare('SELECT balance_month, opening_balance FROM finance_personal_monthly_balances
-        WHERE worker_id = ? AND balance_month <= ? ORDER BY balance_month');
-    $stmt->execute([$workerId, $lastMonth . '-01']);
+        WHERE worker_id = ? AND balance_month <= ?' . ($afterReset ? ' AND balance_month >= ?' : '') . ' ORDER BY balance_month');
+    $stmt->execute($afterReset ? [$workerId, $lastMonth . '-01', $ledgerResetDate] : [$workerId, $lastMonth . '-01']);
     foreach ($stmt as $row) $opening[substr((string) $row['balance_month'], 0, 7)] = (int) round((float) $row['opening_balance'] * 100);
     $startDate = $firstMonth;
     foreach ($opening as $month => $_) {
         if ($month <= substr($firstMonth, 0, 7)) $startDate = $month . '-01';
     }
     if (!$opening || !array_key_exists(substr($startDate, 0, 7), $opening)) {
+        if ($afterReset) {
+            // Sin ancla posterior al corte, basta leer desde noviembre; no recorrer el histórico anterior.
+            $startDate = $ledgerResetDate;
+        } else {
         $earliest = [$firstMonth];
         $firstMark = db()->prepare('SELECT MIN(mark_date) FROM attendance_marks WHERE worker_id = ?');
         $firstMark->execute([$workerId]);
@@ -82,6 +90,7 @@ function personal_balance_ledger(int $workerId, array $visibleDates, array $requ
         if ($firstDeposit === null) $firstDeposit = (string) (db()->query('SELECT MIN(deposit_date) FROM finance_personal_deposits')->fetchColumn() ?: '');
         if ($firstDeposit !== '') $earliest[] = $firstDeposit;
         $startDate = substr(min($earliest), 0, 7) . '-01';
+        }
     }
     $dateFilter = '(mark_date BETWEEN ? AND ?)';
     $rangeParams = [$startDate, $lastDate];
@@ -164,6 +173,11 @@ function personal_balance_ledger(int $workerId, array $visibleDates, array $requ
     $hasBalance = false;
     for ($cursor = new DateTimeImmutable($startDate); $cursor->format('Y-m') <= $lastMonth; $cursor = $cursor->modify('+1 month')) {
         $month = $cursor->format('Y-m');
+        if ($month === substr($ledgerResetDate, 0, 7)) {
+            // También aplica a consultas entre fechas que incluyen octubre y noviembre.
+            $balance = 0;
+            $hasBalance = false;
+        }
         if (array_key_exists($month, $opening)) {
             $balance = $opening[$month];
             $hasBalance = true;

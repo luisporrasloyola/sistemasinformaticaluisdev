@@ -39,6 +39,10 @@ try {
     }
     $pdo->prepare('INSERT INTO finance_personal_monthly_balances(worker_id,balance_month,opening_balance)
         VALUES(?,\'2026-11-01\',200.00)')->execute([$workerId]);
+    $pdo->prepare('INSERT INTO finance_personal_monthly_balances(worker_id,balance_month,opening_balance)
+        VALUES(?,\'2026-10-01\',500.00)')->execute([$workerId]);
+    $pdo->prepare('INSERT INTO finance_personal_per_diem_edits(worker_id,mark_date,deposit_adjustment)
+        VALUES(?,\'2026-10-01\',50.00)')->execute([$workerId]);
     $savePerDiem = $pdo->prepare('INSERT INTO finance_personal_per_diem_edits(worker_id,mark_date,amount_override,observations)
         VALUES(?,?,?,\'\')');
     $savePerDiem->execute([$workerId, '2026-11-29', 2284.78]);
@@ -78,6 +82,19 @@ try {
         && ($ledger['openings']['2027-01'] ?? null) === -212478
         && ($ledger['openings']['2027-02'] ?? null) === -212478,
         'El saldo debe continuar por meses sin actividad y cruzar de año.');
+    $crossReset = personal_balance_ledger($workerId, ['2026-10-01','2026-11-29'], ['2026-11','2026-12']);
+    $check($crossReset['daily']['2026-10-01'] === 55000
+        && $crossReset['openings']['2026-11'] === 20000
+        && $crossReset['openings']['2026-12'] === -208478,
+        'Octubre conserva su saldo propio; noviembre usa su inicial manual incluso en una consulta cruzada.');
+    $changeInitial = $pdo->prepare("UPDATE finance_personal_monthly_balances SET opening_balance=? WHERE worker_id=? AND balance_month='2026-11-01'");
+    $changeInitial->execute([300, $workerId]);
+    $changed = personal_balance_ledger($workerId, ['2026-11-29','2026-12-02'], ['2027-01']);
+    $check($changed['daily']['2026-11-29'] === -198478
+        && $changed['openings']['2026-12'] === -198478
+        && $changed['openings']['2027-01'] === -202478,
+        'Cambiar el inicial de noviembre actualiza sus registros y el arrastre de diciembre y enero.');
+    $changeInitial->execute([200, $workerId]);
 
     $pdo->prepare('INSERT INTO finance_personal_deposits(deposit_date,creditor,amount,payment_method,worker_id)
         VALUES(\'2026-12-03\',?,30.00,\'Transferencia\',?)')
@@ -100,6 +117,11 @@ try {
     $check(($withoutAnchor['openings']['2026-12'] ?? null) === -228478
         && ($withoutAnchor['daily']['2026-12-01'] ?? null) === -230478,
         'Sin saldo inicial guardado, los movimientos anteriores también se arrastran.');
+    $withoutNovember = personal_balance_ledger($workerId, ['2026-10-01','2026-11-29'], ['2026-11','2026-12']);
+    $check($withoutNovember['openings']['2026-11'] === null
+        && $withoutNovember['daily']['2026-11-29'] === -228478
+        && $withoutNovember['openings']['2026-12'] === -228478,
+        'Sin inicial de noviembre no se recupera octubre: los movimientos de noviembre parten de cero.');
 } finally {
     if (ob_get_level() > 0) ob_end_clean();
     $pdo->rollBack();
