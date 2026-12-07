@@ -5,6 +5,7 @@ require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../includes/upload.php';
 require_module_access('finanzas.depositos_personal');
 require_once __DIR__ . '/../../includes/finanzas_depositos_personal_match.php';
+require_once __DIR__ . '/../../includes/finanzas_notificaciones_eventos.php';
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 
@@ -37,8 +38,13 @@ try {
             $person->execute([$depositor]);
             if (!$person->fetchColumn()) deposit_action_reply(422, ['error' => 'Seleccione un depositante del personal disponible.']);
         }
+        db()->beginTransaction();
+        $lock=db()->prepare('SELECT depositor,creditor,deposit_date FROM finance_personal_deposits WHERE id=? FOR UPDATE'); $lock->execute([$id]); $old=$lock->fetch(PDO::FETCH_ASSOC);
+        if (!$old) throw new RuntimeException('El depósito ya no existe.');
         $updateDepositor = db()->prepare('UPDATE finance_personal_deposits SET depositor = ?, last_edited_by_user_id = ? WHERE id = ?' . (is_admin() ? '' : ' AND registered_by_user_id = ?'));
         $updateDepositor->execute(is_admin() ? [$depositor !== '' ? $depositor : null, $userId, $id] : [$depositor !== '' ? $depositor : null, $userId, $id, $userId]);
+        finance_notification_record(db(),'depositos',(int)$id,(string)$old['creditor'],(string)$old['deposit_date'],$old,['depositor'=>$depositor],['depositor'=>'Depositante']);
+        db()->commit();
         deposit_action_reply(200, ['depositante' => $depositor, 'registrado_por' => (string) (current_user()['name'] ?? '')]);
     }
     $linkedStmt = db()->prepare('SELECT COUNT(*) FROM finance_pending_payment_abonos WHERE deposit_id = ?');
@@ -94,8 +100,14 @@ try {
     } elseif (!in_array($method, ['YAPE', 'PLIN', 'Tranferencia Interbank', 'Transferencia Interbank', 'Tranferencia BCP', 'Transferencia'], true)) {
         deposit_action_reply(422, ['error' => 'El modo de pago no corresponde a un modelo configurado.']);
     }
+    db()->beginTransaction();
+    $lock=db()->prepare('SELECT deposit_date,creditor,depositor,amount,payment_method FROM finance_personal_deposits WHERE id=? FOR UPDATE'); $lock->execute([$id]); $old=$lock->fetch(PDO::FETCH_ASSOC);
+    if (!$old) throw new RuntimeException('El depósito ya no existe.');
+    $linkedStmt->execute([$id]); if ((int)$linkedStmt->fetchColumn()>0) { db()->rollBack(); deposit_action_reply(409,['error'=>'El depósito está vinculado a un pago pendiente.']); }
     $update = db()->prepare('UPDATE finance_personal_deposits SET deposit_date = ?, creditor = ?, depositor = ?, amount = ?, payment_method = ?, worker_id = ?, last_edited_by_user_id = ? WHERE id = ?' . (is_admin() ? '' : ' AND registered_by_user_id = ?'));
     $update->execute(is_admin() ? [$date, $creditor, $depositor !== '' ? $depositor : null, $amount, $method, $workerId, $userId, $id] : [$date, $creditor, $depositor !== '' ? $depositor : null, $amount, $method, $workerId, $userId, $id, $userId]);
+    finance_notification_record(db(),'depositos',(int)$id,$creditor,$date,$old,['deposit_date'=>$date,'creditor'=>$creditor,'depositor'=>$depositor,'amount'=>number_format((float)$amount,2,'.',''),'payment_method'=>$method],['deposit_date'=>'Fecha','creditor'=>'Acreedor','depositor'=>'Depositante','amount'=>'Monto','payment_method'=>'Modo de pago']);
+    db()->commit();
     deposit_action_reply(200, ['id' => $id, 'fecha' => $date, 'acreedor' => $creditor, 'depositante' => $depositor, 'monto' => number_format((float) $amount, 2, '.', ''), 'modo_pago' => $method]);
 } catch (Throwable $error) {
     if (db()->inTransaction()) db()->rollBack();

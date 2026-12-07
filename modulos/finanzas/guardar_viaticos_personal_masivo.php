@@ -6,6 +6,7 @@ require_once __DIR__ . '/../../includes/finanzas_depositos_personal_match.php';
 require_once __DIR__ . '/../../includes/finanzas_personal_edicion_autorizacion.php';
 require_once __DIR__ . '/../../includes/finanzas_personal_motivos_gastos.php';
 require_once __DIR__ . '/../../includes/finanzas_personal_fechas_iniciales.php';
+require_once __DIR__ . '/../../includes/finanzas_personal_historial.php';
 require_module_access('finanzas.gastos_personal');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') json_response(['ok' => false, 'message' => 'Método no permitido.'], 405);
@@ -99,6 +100,7 @@ try {
     }
 
     db()->beginTransaction();
+    $auditBefore = personal_expense_audit_snapshot(db(), (int) $workerId, $dateList);
     $lockedRecord = personal_expense_locked_record(db(), (int) $workerId, $dateList);
     if ($lockedRecord !== null) {
         db()->rollBack();
@@ -134,6 +136,7 @@ try {
         }
         personal_expense_save_linked_reasons(db(), (int) $workerId, $date, $linkedReasonsByDate[$date], $workers);
     }
+    personal_expense_audit_record(db(), (int) $workerId, $auditBefore, current_user() ?? [], 'masiva');
     db()->commit();
     json_response(['ok' => true, 'saved' => count($rows)]);
 } catch (DomainException $error) {

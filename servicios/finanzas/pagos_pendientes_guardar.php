@@ -4,6 +4,7 @@ require_once __DIR__ . '/../../includes/security.php';
 require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../includes/upload.php';
 require_once __DIR__ . '/../../includes/finanzas_pagos_pendientes_match.php';
+require_once __DIR__ . '/../../includes/finanzas_notificaciones_eventos.php';
 require_module_access('finanzas.pagos_pendientes');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') json_response(['ok' => false, 'message' => 'Método no permitido.'], 405);
@@ -91,10 +92,10 @@ try {
             json_response(['ok' => false, 'message' => 'Complete el acreedor, la fecha de vencimiento y el motivo.'], 422);
         }
         db()->beginTransaction();
-        $stmt = db()->prepare('SELECT creditor FROM finance_pending_payments WHERE id = ? FOR UPDATE');
+        $stmt = db()->prepare('SELECT creditor,due_date,amount,reason FROM finance_pending_payments WHERE id = ? FOR UPDATE');
         $stmt->execute([$id]);
-        $originalCreditor = $stmt->fetchColumn();
-        if ($originalCreditor === false) {
+        $original = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$original) {
             db()->rollBack();
             json_response(['ok' => false, 'message' => 'El pago pendiente ya no existe.'], 404);
         }
@@ -105,7 +106,7 @@ try {
             db()->rollBack();
             json_response(['ok' => false, 'message' => 'El monto de la deuda no puede ser menor que los S/ ' . number_format($paidCents / 100, 2, '.', ',') . ' ya abonados.'], 422);
         }
-        if ($creditor !== $originalCreditor) {
+        if ($creditor !== $original['creditor']) {
             $stmt = db()->prepare('SELECT d.creditor FROM finance_pending_payment_abonos a JOIN finance_personal_deposits d ON d.id = a.deposit_id WHERE a.pending_payment_id = ?');
             $stmt->execute([$id]);
             foreach ($stmt as $deposit) {
@@ -117,6 +118,7 @@ try {
         }
         $stmt = db()->prepare('UPDATE finance_pending_payments SET creditor = ?, due_date = ?, amount = ?, reason = ? WHERE id = ?');
         $stmt->execute([$creditor, $dueDate, $amount, $reason, $id]);
+        finance_notification_record(db(),'pagos',(int)$id,$creditor,$dueDate,$original,['creditor'=>$creditor,'due_date'=>$dueDate,'amount'=>$amount,'reason'=>$reason],['creditor'=>'Acreedor','due_date'=>'Vencimiento','amount'=>'Monto','reason'=>'Motivo']);
         db()->commit();
         json_response(['ok' => true, 'message' => 'Pago pendiente actualizado.']);
     }

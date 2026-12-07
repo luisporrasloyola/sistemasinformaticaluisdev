@@ -6,6 +6,7 @@ require_once __DIR__ . '/../../includes/finanzas_depositos_personal_match.php';
 require_once __DIR__ . '/../../includes/finanzas_personal_edicion_autorizacion.php';
 require_once __DIR__ . '/../../includes/finanzas_personal_motivos_gastos.php';
 require_once __DIR__ . '/../../includes/finanzas_personal_fechas_iniciales.php';
+require_once __DIR__ . '/../../includes/finanzas_personal_historial.php';
 require_module_access('finanzas.gastos_personal');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') json_response(['ok' => false, 'message' => 'Método no permitido.'], 405);
@@ -119,6 +120,7 @@ try {
     if (mb_strlen($combined) > 10000) json_response(['ok' => false, 'message' => 'El campo de observaciones alcanzó su límite.'], 422);
 
     db()->beginTransaction();
+    $auditBefore = personal_expense_audit_snapshot(db(), (int) $workerId, [$markDate]);
     $lockedRecord = personal_expense_locked_record(db(), (int) $workerId, [$markDate]);
     if ($lockedRecord !== null) {
         db()->rollBack();
@@ -154,6 +156,7 @@ try {
         }
     }
     if ($linkedReasons) personal_expense_save_linked_reasons(db(), (int) $workerId, $markDate, $linkedReasons, personal_deposit_workers());
+    personal_expense_audit_record(db(), (int) $workerId, $auditBefore, current_user() ?? [], 'individual');
     db()->commit();
     json_response(['ok' => true]);
 } catch (DomainException $error) {

@@ -401,6 +401,7 @@ if ($workerId > 0) {
     $periodExpenseTotal = 0.0;
     $periodPerDiemTotal = 0.0;
     $periodHonorariosTotal = 0.0;
+    $periodAdditionalTotal = 0.0;
     $periodDepositTotalCents = array_sum($depositsByDate);
     if ($isDateRange && $totalDays > 0) {
         $overridesStmt = db()->prepare('SELECT mark_date, amount_override, honorarios FROM finance_personal_per_diem_edits WHERE worker_id = ? AND mark_date BETWEEN ? AND ?');
@@ -439,6 +440,8 @@ if ($workerId > 0) {
         foreach ($workerHourPurchases as $purchases) {
             foreach ($purchases as $purchase) $periodExpenseTotal += (float) $purchase['total_amount'];
         }
+        // Incluye gastos manuales, transferencias salientes y compras de horas de todo el período.
+        $periodAdditionalTotal = $periodExpenseTotal - $periodPerDiemTotal - $periodHonorariosTotal;
         $periodDepositTotalCents = 0;
         foreach ($workerDeposits as $deposits) {
             foreach ($deposits as $deposit) $periodDepositTotalCents += (int) round((float) $deposit['amount'] * 100);
@@ -584,7 +587,7 @@ require __DIR__ . '/../../includes/header.php';
         <table class="table table-hover align-middle mb-0" id="personalPerDiemTable">
             <thead class="table-light"><tr><th>Fecha</th><th>Ubicación</th><th>Proyecto</th><th>Viáticos</th><th>Observaciones</th><th>Gastos adicionales</th><th>Motivo</th><th>Honorarios</th><th>Motivo</th><th>Total</th><th>Depósitos</th><th>Saldo restante</th><th>Registrado por</th><th>Acción</th></tr></thead>
             <tbody>
-                <?php foreach ($displayDays as $date => $mark): $automaticPerDiem = personal_per_diem((string) ($mark['project_name'] ?? ''), $date); $savedEdit = $savedEdits[$date] ?? null; $perDiem = $savedEdit && $savedEdit['amount_override'] !== null ? (float) $savedEdit['amount_override'] : $automaticPerDiem; $honorarios = $savedEdit && $savedEdit['honorarios'] !== null ? (float) $savedEdit['honorarios'] : null; $manualExpenses = $expensesByDate[$date] ?? []; $expenses = array_merge($manualExpenses, $outgoingExpensesByDate[$date] ?? []); $additionalTotal = array_sum(array_map(static fn($item) => (float) $item['amount'], $expenses)); $observations = (string) ($savedEdit['observations'] ?? ''); $editorId = (int) ($savedEdit['updated_by_user_id'] ?? 0); $canEditExpense = !is_personal_role() || $editorId === 0 || $editorId === (int) (current_user()['id'] ?? 0); $editorName = trim((string) ($savedEdit['registered_by'] ?? '')); $editorRole = (string) ($savedEdit['registered_by_role'] ?? ''); $editLockMessage = $editorRole === 'Administrador' ? 'Este registro fue modificado o registrado por el Administrador: ' . ($editorName !== '' ? $editorName : 'el usuario responsable') . '. Para modificarlo, comuníquese con el Administrador.' : 'Este registro fue modificado o registrado por ' . ($editorName !== '' ? $editorName : 'otro usuario') . '. Solo puede modificar los registros que usted mismo realizó.'; $total = $perDiem !== null || $expenses || $honorarios !== null ? (float) ($perDiem ?? 0) + $additionalTotal + (float) ($honorarios ?? 0) : null; if (!$isDateRange) { $periodPerDiemTotal += (float) ($perDiem ?? 0); $periodHonorariosTotal += (float) ($honorarios ?? 0); $periodExpenseTotal += (float) ($total ?? 0); } ?>
+                <?php foreach ($displayDays as $date => $mark): $automaticPerDiem = personal_per_diem((string) ($mark['project_name'] ?? ''), $date); $savedEdit = $savedEdits[$date] ?? null; $perDiem = $savedEdit && $savedEdit['amount_override'] !== null ? (float) $savedEdit['amount_override'] : $automaticPerDiem; $honorarios = $savedEdit && $savedEdit['honorarios'] !== null ? (float) $savedEdit['honorarios'] : null; $manualExpenses = $expensesByDate[$date] ?? []; $expenses = array_merge($manualExpenses, $outgoingExpensesByDate[$date] ?? []); $additionalTotal = array_sum(array_map(static fn($item) => (float) $item['amount'], $expenses)); $observations = (string) ($savedEdit['observations'] ?? ''); $editorId = (int) ($savedEdit['updated_by_user_id'] ?? 0); $canEditExpense = !is_personal_role() || $editorId === 0 || $editorId === (int) (current_user()['id'] ?? 0); $editorName = trim((string) ($savedEdit['registered_by'] ?? '')); $editorRole = (string) ($savedEdit['registered_by_role'] ?? ''); $editLockMessage = $editorRole === 'Administrador' ? 'Este registro fue modificado o registrado por el Administrador: ' . ($editorName !== '' ? $editorName : 'el usuario responsable') . '. Para modificarlo, comuníquese con el Administrador.' : 'Este registro fue modificado o registrado por ' . ($editorName !== '' ? $editorName : 'otro usuario') . '. Solo puede modificar los registros que usted mismo realizó.'; $total = $perDiem !== null || $expenses || $honorarios !== null ? (float) ($perDiem ?? 0) + $additionalTotal + (float) ($honorarios ?? 0) : null; if (!$isDateRange) { $periodAdditionalTotal += $additionalTotal; $periodPerDiemTotal += (float) ($perDiem ?? 0); $periodHonorariosTotal += (float) ($honorarios ?? 0); $periodExpenseTotal += (float) ($total ?? 0); } ?>
                 <?php $honorarioItems = $honorariosByDate[$date] ?? ($honorarios !== null ? [['amount' => (string) $savedEdit['honorarios'], 'reason' => '']] : []); ?>
                 <tr data-honorario-items="<?= e(json_encode($honorarioItems, JSON_UNESCAPED_UNICODE)) ?>" data-deposit-adjustment="<?= e((string) ($savedEdit['deposit_adjustment'] ?? '0.00')) ?>" data-deposit-base="<?= number_format((($depositsByDate[$date] ?? 0) - (int) round((float) ($savedEdit['deposit_adjustment'] ?? 0) * 100)) / 100, 2, '.', '') ?>">
                     <td class="text-nowrap"><?= e(date('d/m/Y', strtotime($date))) ?></td>
@@ -600,12 +603,12 @@ require __DIR__ . '/../../includes/header.php';
                     <td class="deposit-amount-cell text-nowrap"><?= isset($depositsByDate[$date]) ? 'S/ ' . number_format($depositsByDate[$date] / 100, 2, '.', ',') : '—' ?></td>
                     <td class="remaining-balance-cell text-nowrap"><?= isset($remainingByDate[$date]) ? 'S/ ' . number_format($remainingByDate[$date] / 100, 2, '.', ',') : '—' ?></td>
                     <td class="registered-by-cell"><?= !empty($savedEdit['registered_by']) ? e($savedEdit['registered_by']) : '—' ?></td>
-                    <td class="per-diem-actions-cell"><div class="d-flex gap-1"><button class="btn btn-sm btn-outline-primary edit-personal-per-diem" type="button" data-mark-date="<?= e($date) ?>" data-automatic="<?= $automaticPerDiem !== null ? (int) $automaticPerDiem : '' ?>" data-override="<?= $savedEdit && $savedEdit['amount_override'] !== null ? e((string) $savedEdit['amount_override']) : '' ?>" data-honorarios="<?= $savedEdit && $savedEdit['honorarios'] !== null ? e((string) $savedEdit['honorarios']) : '' ?>" data-expenses="<?= e(json_encode($manualExpenses, JSON_UNESCAPED_UNICODE)) ?>" data-linked-expenses="<?= e(json_encode($outgoingExpensesByDate[$date] ?? [], JSON_UNESCAPED_UNICODE)) ?>" data-observations="<?= e($observations) ?>" data-can-edit="<?= $canEditExpense ? '1' : '0' ?>" data-lock-message="<?= e($editLockMessage) ?>" aria-label="<?= $canEditExpense ? 'Editar' : 'Consultar restricción de edición' ?> de gastos del <?= e(date('d/m/Y', strtotime($date))) ?>" title="<?= $canEditExpense ? 'Editar gastos' : 'Edición restringida' ?>"><i class="fa-solid fa-pen" aria-hidden="true"></i></button><?php if (!empty($depositPhotosByDate[$date])): ?><button class="btn btn-sm btn-outline-primary view-personal-deposits" type="button" data-bs-toggle="modal" data-bs-target="#personalDepositPhotosModal" data-deposit-photos="<?= e(json_encode($depositPhotosByDate[$date])) ?>" data-date="<?= e(date('d/m/Y', strtotime($date))) ?>" aria-label="Ver comprobantes de depósitos del <?= e(date('d/m/Y', strtotime($date))) ?>" title="Ver comprobantes de depósitos"><i class="fa-solid fa-file-image" aria-hidden="true"></i></button><?php endif; ?></div></td>
+                    <td class="per-diem-actions-cell"><div class="d-flex gap-1"><button class="btn btn-sm btn-outline-primary edit-personal-per-diem" type="button" data-mark-date="<?= e($date) ?>" data-automatic="<?= $automaticPerDiem !== null ? (int) $automaticPerDiem : '' ?>" data-override="<?= $savedEdit && $savedEdit['amount_override'] !== null ? e((string) $savedEdit['amount_override']) : '' ?>" data-honorarios="<?= $savedEdit && $savedEdit['honorarios'] !== null ? e((string) $savedEdit['honorarios']) : '' ?>" data-expenses="<?= e(json_encode($manualExpenses, JSON_UNESCAPED_UNICODE)) ?>" data-linked-expenses="<?= e(json_encode($outgoingExpensesByDate[$date] ?? [], JSON_UNESCAPED_UNICODE)) ?>" data-observations="<?= e($observations) ?>" data-can-edit="<?= $canEditExpense ? '1' : '0' ?>" data-lock-message="<?= e($editLockMessage) ?>" aria-label="<?= $canEditExpense ? 'Editar' : 'Consultar restricción de edición' ?> de gastos del <?= e(date('d/m/Y', strtotime($date))) ?>" title="<?= $canEditExpense ? 'Editar gastos' : 'Edición restringida' ?>"><i class="fa-solid fa-pen" aria-hidden="true"></i></button><button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#personalExpenseHistoryModal" data-worker-id="<?= (int) $workerId ?>" data-mark-date="<?= e($date) ?>" data-worker-name="<?= e($worker['full_name']) ?>" title="Ver historial de cambios" aria-label="Ver historial de cambios del <?= e(date('d/m/Y', strtotime($date))) ?>"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i></button><?php if (!empty($depositPhotosByDate[$date])): ?><button class="btn btn-sm btn-outline-primary view-personal-deposits" type="button" data-bs-toggle="modal" data-bs-target="#personalDepositPhotosModal" data-deposit-photos="<?= e(json_encode($depositPhotosByDate[$date])) ?>" data-date="<?= e(date('d/m/Y', strtotime($date))) ?>" aria-label="Ver comprobantes de depósitos del <?= e(date('d/m/Y', strtotime($date))) ?>" title="Ver comprobantes de depósitos"><i class="fa-solid fa-file-image" aria-hidden="true"></i></button><?php endif; ?></div></td>
                 </tr>
                 <?php endforeach; ?>
                 <?php if (!$displayDays): ?><tr><td colspan="14" class="text-center text-muted py-4">No hay marcaciones ni depósitos en el periodo seleccionado.</td></tr><?php endif; ?>
             </tbody>
-            <?php if ($displayDays): ?><tfoot><tr><td colspan="3"></td><td class="text-nowrap" aria-label="Total de viáticos">S/ <?= number_format($periodPerDiemTotal, 2, '.', ',') ?></td><td colspan="3"></td><td class="text-nowrap" aria-label="Total de honorarios">S/ <?= number_format($periodHonorariosTotal, 2, '.', ',') ?></td><td></td><td class="text-nowrap" aria-label="Total de gastos">S/ <?= number_format($periodExpenseTotal, 2, '.', ',') ?></td><td class="text-nowrap" aria-label="Total de depósitos">S/ <?= number_format($periodDepositTotalCents / 100, 2, '.', ',') ?></td><td colspan="3"></td></tr></tfoot><?php endif; ?>
+            <?php if ($displayDays): ?><tfoot><tr><td colspan="3"></td><td class="text-nowrap" aria-label="Total de viáticos">S/ <?= number_format($periodPerDiemTotal, 2, '.', ',') ?></td><td></td><td class="text-nowrap" aria-label="Total de gastos adicionales">S/ <?= number_format($periodAdditionalTotal, 2, '.', ',') ?></td><td></td><td class="text-nowrap" aria-label="Total de honorarios">S/ <?= number_format($periodHonorariosTotal, 2, '.', ',') ?></td><td></td><td class="text-nowrap" aria-label="Total de gastos">S/ <?= number_format($periodExpenseTotal, 2, '.', ',') ?></td><td class="text-nowrap" aria-label="Total de depósitos">S/ <?= number_format($periodDepositTotalCents / 100, 2, '.', ',') ?></td><td colspan="3"></td></tr></tfoot><?php endif; ?>
         </table>
     </div>
     <?php if ($isDateRange && $totalPages > 1): ?>
@@ -619,24 +622,44 @@ require __DIR__ . '/../../includes/header.php';
     </nav>
     <?php endif; ?>
 </section>
+<div class="modal fade personal-expense-history-modal" id="personalExpenseHistoryModal" tabindex="-1" aria-labelledby="personalExpenseHistoryTitle" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable"><div class="modal-content">
+        <div class="modal-header"><div><h5 class="modal-title" id="personalExpenseHistoryTitle"><i class="fa-solid fa-clock-rotate-left me-2" aria-hidden="true"></i>Historial de cambios</h5><p class="small text-muted mb-0 mt-1" id="personalExpenseHistoryContext"></p></div><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
+        <div class="modal-body"><div id="personalExpenseHistoryContent" aria-live="polite"></div><button class="btn btn-outline-primary btn-sm mt-3" type="button" id="personalExpenseHistoryMore" hidden>Cargar cambios anteriores</button></div>
+        <div class="modal-footer"><button class="btn btn-secondary btn-sm" type="button" data-bs-dismiss="modal">Cerrar</button></div>
+    </div></div>
+</div>
 <style>
+.personal-expense-history-modal .modal-content { border:0; border-radius:16px; overflow:hidden; }
+.personal-expense-history-modal .modal-header { background:#f1f6ff; border-bottom:1px solid #dbe6f5; padding:20px; }
+.personal-expense-history-modal .modal-title { color:#183b70; font-size:1.05rem; font-weight:750; }
+.personal-expense-history-event { margin-bottom:16px; border:1px solid #dce5f0; border-radius:12px; overflow:hidden; }
+.personal-expense-history-event.is-selected { border:2px solid #3b82f6; box-shadow:0 0 0 3px #dbeafe; }
+.personal-expense-history-selected-label { color:#1d4ed8; font-weight:700; font-size:.75rem; margin-bottom:8px; }
+#personalPerDiemTable tr.expense-notification-highlight > td { background:#eaf3ff!important; box-shadow:inset 0 2px #93c5fd,inset 0 -2px #93c5fd; }
+.personal-expense-history-event header { display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; padding:12px 14px; background:#f7faff; color:#183b70; font-size:.82rem; }
+.personal-expense-history-event header small { display:block; color:#64748b; margin-top:3px; }
+.personal-expense-history-event table { width:100%; table-layout:fixed; font-size:.78rem; }
+.personal-expense-history-event th,.personal-expense-history-event td { padding:10px 12px; vertical-align:top; border:1px solid #e5ebf3; overflow-wrap:anywhere; white-space:pre-wrap; }
+.personal-expense-history-event th { background:#f8fafc; color:#52637c; font-weight:700; }
+.personal-expense-history-event td:last-child { background:#f0fdf4; color:#166534; }
 .per-diem-info-trigger { display:inline-grid; place-items:center; flex:none; width:34px; height:34px; padding:0; border:1px solid #bdd1f5; border-radius:50%; background:#eef4ff; color:#2563eb; font-size:.9rem; box-shadow:0 2px 6px rgba(37,99,235,.1); transition:background-color .15s,box-shadow .15s,transform .15s; }
 .per-diem-info-trigger:hover { background:#dfeaff; box-shadow:0 4px 10px rgba(37,99,235,.16); transform:translateY(-1px); }
 .per-diem-info-trigger:focus-visible { outline:3px solid #93b4ff; outline-offset:2px; }
 .personal-expense-worker-panel.work-panel { display:grid; grid-template-columns:minmax(0,1fr) minmax(255px,auto); align-items:center; gap:20px; margin-bottom:12px; border:1px solid #dedbd4!important; border-radius:15px!important; background:linear-gradient(115deg,#fbfaf7 0%,#f4f2ed 100%)!important; box-shadow:0 5px 18px rgba(60,55,45,.055)!important; }
 .personal-expense-worker-panel-wide.work-panel { grid-template-columns:1fr; }
-.personal-expense-worker-details { display:grid; grid-template-columns:minmax(180px,1fr) minmax(190px,1fr); gap:14px 24px; min-width:0; }
+.personal-expense-worker-details { display:grid; grid-template-columns:minmax(180px,1fr) minmax(190px,1fr); gap:10px 20px; min-width:0; }
 .personal-expense-worker-details > div:first-child { grid-column:1/-1; }
-.personal-expense-worker-details h2 { color:#172b4d; font-weight:750; }
-.personal-expense-worker-details strong { display:block; color:#172b4d; font-size:.88rem; overflow-wrap:anywhere; }
+.personal-expense-worker-details h2 { color:#172b4d; font-weight:750; font-size:1rem; }
+.personal-expense-worker-details strong { display:block; color:#172b4d; font-size:.82rem; overflow-wrap:anywhere; }
 .personal-expense-detail-label { display:block; margin-bottom:3px; color:#455b79; font-size:.72rem; font-weight:800; letter-spacing:.035em; text-transform:uppercase; }
-.personal-opening-balance { min-width:270px; max-width:350px; min-height:96px; padding:16px 18px; border:1px solid #ecd3a1; border-radius:13px; background:linear-gradient(135deg,#fff2d9 0%,#fffcf5 100%); box-shadow:0 5px 15px rgba(139,92,22,.09); }
+.personal-opening-balance { min-width:250px; max-width:320px; min-height:80px; padding:12px 14px; border:1px solid #ecd3a1; border-radius:13px; background:linear-gradient(135deg,#fff2d9 0%,#fffcf5 100%); box-shadow:0 5px 15px rgba(139,92,22,.09); }
 .personal-opening-copy { min-width:0; }
 .personal-opening-value-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; }
 .personal-opening-label { display:flex; align-items:center; gap:7px; margin-bottom:7px; color:#805a24; font-size:.7rem; font-weight:800; letter-spacing:.035em; line-height:1.35; text-transform:uppercase; }
 .personal-opening-label i { display:inline-grid; place-items:center; flex:none; width:25px; height:25px; border-radius:7px; background:#fce6bc; color:#a36b18; font-size:.75rem; }
-.personal-opening-balance strong { color:#75480d; font-size:1.45rem; font-weight:800; letter-spacing:-.02em; line-height:1.15; }
-.personal-opening-balance .btn { flex:none; width:36px; height:36px; padding:0; border-radius:9px; background:#fff; border-color:#e6c98e; color:#885b17; box-shadow:0 2px 5px rgba(139,92,22,.07); }
+.personal-opening-balance strong { color:#75480d; font-size:1.25rem; font-weight:800; letter-spacing:-.02em; line-height:1.15; }
+.personal-opening-balance .btn { flex:none; width:32px; height:32px; padding:0; border-radius:9px; background:#fff; border-color:#e6c98e; color:#885b17; box-shadow:0 2px 5px rgba(139,92,22,.07); }
 .personal-opening-balance .btn:hover { background:#fff0d4; border-color:#d6ac62; color:#75480d; }
 .personal-opening-editor { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:10px; padding-top:10px; border-top:1px solid #f0ddb9; }
 .personal-opening-editor .input-group { width:min(155px,100%); }
@@ -645,12 +668,13 @@ require __DIR__ . '/../../includes/header.php';
 .personal-opening-editor .btn-primary:hover { color:#fff; background:#875711; border-color:#875711; }
 .personal-opening-balance [hidden] { display:none!important; }
 .personal-expense-records-panel.work-panel { border:1px solid #cbd8eb!important; border-radius:15px!important; box-shadow:0 5px 18px rgba(35,62,102,.045)!important; }
-.personal-expense-records-panel > h2 { color:#172b4d; font-size:1rem; font-weight:750; }
+.personal-expense-worker-panel.work-panel,.personal-expense-records-panel.work-panel { padding:18px; }
+.personal-expense-records-panel > h2 { color:#172b4d; font-size:.94rem; font-weight:750; }
 .personal-expense-period { display:flex; align-items:end; gap:8px; flex-wrap:wrap; }
-.personal-expense-period-field { min-width:125px; }
-.personal-expense-period-field:has(input[type="month"]) { min-width:180px; }
+.personal-expense-period-field { min-width:115px; }
+.personal-expense-period-field:has(input[type="month"]) { min-width:165px; }
 .personal-expense-period-field label { display:block; margin-bottom:3px; color:#526b91; font-size:.7rem; font-weight:800; letter-spacing:.04em; text-transform:uppercase; }
-.personal-expense-period .form-control,.personal-expense-period .form-select,.personal-expense-period .btn { height:38px; border-radius:8px; }
+.personal-expense-period .form-control,.personal-expense-period .form-select,.personal-expense-period .btn { height:34px; border-radius:8px; font-size:.8rem; padding-top:.3rem; padding-bottom:.3rem; }
 .personal-expense-period .form-control,.personal-expense-period .form-select { border-color:#cbd9eb; background:#fff; }
 .personal-expense-period .form-control:focus,.personal-expense-period .form-select:focus { border-color:#4f83e6; box-shadow:0 0 0 3px rgba(37,99,235,.12); }
 .personal-expense-period [hidden] { display:none!important; }
@@ -664,7 +688,7 @@ require __DIR__ . '/../../includes/header.php';
 .personal-expense-records-panel .table-responsive { border:1px solid #d7e2f0; border-radius:7px; }
 .personal-expense-pagination { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-top:14px; color:#526b91; font-size:.78rem; }
 .personal-expense-pagination .btn { border-radius:7px; }
-#personalPerDiemTable { width:100%; min-width:1030px; table-layout:fixed; color:#172b4d; }
+#personalPerDiemTable { width:100%; min-width:1180px; table-layout:auto; color:#172b4d; }
 #personalPerDiemTable:has(.per-diem-editing) { width:1750px; min-width:1750px; table-layout:fixed; }
 #personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(1) { width:90px; }
 #personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(2) { width:110px; }
@@ -680,33 +704,35 @@ require __DIR__ . '/../../includes/header.php';
 #personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(12) { width:125px; }
 #personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(13) { width:100px; }
 #personalPerDiemTable:has(.per-diem-editing) thead th:nth-child(14) { width:85px; }
-#personalPerDiemTable thead th { padding:.65rem .25rem; background:#f7f9fc; border-bottom:1px solid #cbd8eb; color:#0f172a; font-size:.62rem; font-weight:800; text-transform:uppercase; vertical-align:middle; white-space:normal; overflow-wrap:anywhere; }
-#personalPerDiemTable thead th:nth-child(1) { width:7%; }
-#personalPerDiemTable thead th:nth-child(2) { width:7%; }
-#personalPerDiemTable thead th:nth-child(3) { width:7%; }
-#personalPerDiemTable thead th:nth-child(4) { width:7%; }
-#personalPerDiemTable thead th:nth-child(5) { width:6%; }
-#personalPerDiemTable thead th:nth-child(6) { width:10%; }
-#personalPerDiemTable thead th:nth-child(7) { width:13%; }
-#personalPerDiemTable thead th:nth-child(8) { width:10%; }
-#personalPerDiemTable thead th:nth-child(9) { width:13%; }
-#personalPerDiemTable thead th:nth-child(10) { width:8%; }
-#personalPerDiemTable thead th:nth-child(11) { width:8%; }
-#personalPerDiemTable thead th:nth-child(12) { width:6%; }
-#personalPerDiemTable thead th:nth-child(13) { width:7%; }
-#personalPerDiemTable thead th:nth-child(14) { width:7%; }
-#personalPerDiemTable tbody td { padding:.5rem .25rem; border-bottom:1px solid #dce5f0; font-size:.72rem; vertical-align:middle; overflow-wrap:anywhere; }
+#personalPerDiemTable thead th { padding:.45rem .22rem; background:#f7f9fc; border-bottom:1px solid #cbd8eb; color:#0f172a; font-size:.6rem; font-weight:800; text-transform:uppercase; vertical-align:middle; white-space:normal; overflow-wrap:anywhere; }
+#personalPerDiemTable thead th:nth-child(1) { width:82px; }
+#personalPerDiemTable thead th:nth-child(2) { width:85px; }
+#personalPerDiemTable thead th:nth-child(3) { width:90px; }
+#personalPerDiemTable thead th:nth-child(4) { width:82px; }
+#personalPerDiemTable thead th:nth-child(5) { width:80px; }
+#personalPerDiemTable thead th:nth-child(6) { width:95px; }
+#personalPerDiemTable thead th:nth-child(7) { width:110px; }
+#personalPerDiemTable thead th:nth-child(8) { width:95px; }
+#personalPerDiemTable thead th:nth-child(9) { width:110px; }
+#personalPerDiemTable thead th:nth-child(10) { width:100px; }
+#personalPerDiemTable thead th:nth-child(11) { width:105px; }
+#personalPerDiemTable thead th:nth-child(12) { width:110px; }
+#personalPerDiemTable thead th:nth-child(13) { width:100px; }
+#personalPerDiemTable thead th:nth-child(14) { width:90px; }
+#personalPerDiemTable tbody td { padding:.3rem .25rem; border-bottom:1px solid #dce5f0; font-size:.65rem; line-height:1.3; vertical-align:middle; overflow-wrap:anywhere; }
 #personalPerDiemTable tbody tr:hover:not(.per-diem-editing) td { background:#f8fbff; }
 #personalPerDiemTable tbody tr:last-child td { border-bottom:0; }
-#personalPerDiemTable tfoot td { padding:.6rem .25rem; background:#f4f7fb; border-top:1px solid #d7e2f0; color:#0f172a; font-size:.78rem; font-weight:800; }
-#personalPerDiemTable tfoot td:nth-child(2),#personalPerDiemTable tfoot td:nth-child(4),#personalPerDiemTable tfoot td:nth-child(5) { color:#0b3b80; font-size:.9rem; }
+#personalPerDiemTable tfoot td { padding:.35rem .25rem; background:#f4f7fb; border-top:1px solid #d7e2f0; color:#0f172a; font-size:.68rem; font-weight:800; }
+#personalPerDiemTable tfoot td[aria-label] { color:#0b3b80; font-size:.7rem; }
+#personalPerDiemTable tr > th:not(:last-child),#personalPerDiemTable tr > td:not(:last-child) { border-right:1px solid #dce5f0; }
 #personalPerDiemTable .per-diem-amount-cell,#personalPerDiemTable .total-expense-cell { font-weight:700; }
 #personalPerDiemTable .total-expense-cell { color:#0b3b80; }
 #personalPerDiemTable .deposit-amount-cell { color:#0b3b80; font-weight:700; }
 #personalPerDiemTable .remaining-balance-cell { color:#0b3b80; font-weight:800; }
 #personalPerDiemTable .registered-by-cell { overflow-wrap:anywhere; }
 #personalPerDiemTable .per-diem-actions-cell { white-space:nowrap; }
-#personalPerDiemTable .per-diem-actions-cell .btn { display:inline-grid; place-items:center; width:29px; height:29px; padding:0; border-radius:7px; }
+#personalPerDiemTable .per-diem-actions-cell > .d-flex { flex-wrap:nowrap; gap:3px!important; }
+#personalPerDiemTable .per-diem-actions-cell .btn { display:inline-grid; flex:none; place-items:center; width:25px; height:25px; padding:0; border-radius:6px; font-size:.68rem; }
 #personalPerDiemTable .per-diem-actions-cell .btn-outline-primary { color:#172b4d; border-color:#cbd5e1; background:#fff; }
 #personalPerDiemTable .per-diem-actions-cell .btn-outline-primary:hover { background:#eff6ff; border-color:#93b4e9; }
 #personalPerDiemTable tr.per-diem-editing > td { background:#ececec; }
@@ -722,13 +748,14 @@ require __DIR__ . '/../../includes/header.php';
 #personalPerDiemTable tr.per-diem-editing > .additional-expense-cell,#personalPerDiemTable tr.per-diem-editing > .additional-reason-cell,#personalPerDiemTable tr.per-diem-bulk-editing > .additional-expense-cell,#personalPerDiemTable tr.per-diem-bulk-editing > .additional-reason-cell { vertical-align:top; }
 #personalPerDiemTable.per-diem-bulk-mode .per-diem-actions-cell .edit-personal-per-diem { display:none; }
 #personalPerDiemTable.per-diem-bulk-mode { min-width:1350px; table-layout:auto; }
+#personalPerDiemTable.per-diem-bulk-mode thead th:nth-child(13),#personalPerDiemTable.per-diem-bulk-mode .registered-by-cell { min-width:110px; width:110px; }
 #personalPerDiemTable .bulk-linked-expense { padding:4px 0; color:#52627a; font-size:.76rem; white-space:normal; }
 #personalPerDiemTable .per-diem-observations-cell:has(textarea) { min-width:260px; white-space:normal!important; }
 #personalPerDiemTable .additional-expense-cell:has(input),#personalPerDiemTable .honorarios-cell:has(input) { min-width:185px; }
 #personalPerDiemTable .additional-reason-cell:has(textarea),#personalPerDiemTable .honorarios-reason-cell:has(textarea) { min-width:220px; white-space:normal!important; }
 #personalPerDiemTable .bulk-honorarios-toggle { display:flex; align-items:center; gap:5px; margin-bottom:4px; font-size:.72rem; white-space:nowrap; }
 #personalPerDiemTable .bulk-honorarios-toggle input { margin:0; }
-#personalPerDiemTable .expense-display-line { min-height:2rem; padding:.25rem 0; border-bottom:1px solid #e5eaf0; }
+#personalPerDiemTable .expense-display-line { min-height:1.65rem; padding:.2rem 0; border-bottom:1px solid #e5eaf0; }
 #personalPerDiemTable .expense-display-line:last-child { border-bottom:0; }
 #personalPerDiemTable .expense-pair-0 { --expense-pair-bg:#eaf3ff; --expense-pair-accent:#2563eb; --expense-pair-border:#bed6ff; }
 #personalPerDiemTable .expense-pair-1 { --expense-pair-bg:#eaf8ef; --expense-pair-accent:#168451; --expense-pair-border:#bce6cc; }
@@ -738,6 +765,8 @@ require __DIR__ . '/../../includes/header.php';
 #personalPerDiemTable .additional-expense-cell .expense-paired,#personalPerDiemTable .honorarios-cell .expense-paired { font-weight:700; }
 #personalPerDiemTable .additional-expense-cell .expense-display-line.expense-paired,#personalPerDiemTable .honorarios-cell .expense-display-line.expense-paired { display:flex; align-items:center; }
 #personalPerDiemTable .expense-pair-arrow { flex:1 1 0; min-width:15px; height:20px; margin-left:6px; margin-right:-10px; overflow:visible; pointer-events:none; }
+#personalPerDiemTable:not(:has(.per-diem-editing)):not(.per-diem-bulk-mode) .additional-expense-cell,#personalPerDiemTable:not(:has(.per-diem-editing)):not(.per-diem-bulk-mode) .honorarios-cell { width:95px; }
+#personalPerDiemTable:not(:has(.per-diem-editing)):not(.per-diem-bulk-mode) .expense-display-line .expense-pair-arrow { flex:0 0 20px; width:20px; min-width:20px; margin-left:auto; margin-right:-7px; }
 #personalPerDiemTable .expense-pair-arrow path { fill:none; stroke-linecap:round; stroke-linejoin:round; vector-effect:non-scaling-stroke; }
 #personalPerDiemTable .expense-pair-arrow-line { stroke:var(--expense-pair-accent); stroke-width:3; }
 #personalPerDiemTable .expense-pair-arrow-tip { stroke:var(--expense-pair-accent); stroke-width:2.5; }
@@ -1477,4 +1506,5 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 </script>
 <?php endif; ?>
+<script defer src="<?= e(APP_URL) ?>/recursos/js/finanzas_gastos_historial.js?v=<?= filemtime(__DIR__ . '/../../recursos/js/finanzas_gastos_historial.js') ?>"></script>
 <?php require __DIR__ . '/../../includes/footer.php'; ?>
