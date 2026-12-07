@@ -82,6 +82,12 @@ try {
         && ($ledger['openings']['2027-01'] ?? null) === -212478
         && ($ledger['openings']['2027-02'] ?? null) === -212478,
         'El saldo debe continuar por meses sin actividad y cruzar de año.');
+    $firstDays = personal_balance_ledger($workerId, ['2026-11-01','2026-11-02']);
+    $check($firstDays['daily']['2026-11-01'] === 20000 && $firstDays['daily']['2026-11-02'] === 20000,
+        'El saldo inicial debe verse desde el día 1, incluso sin movimientos ni ediciones.');
+    $emptyJanuary = personal_balance_ledger($workerId, ['2027-01-01','2027-01-02']);
+    $check($emptyJanuary['daily']['2027-01-01'] === -212478 && $emptyJanuary['daily']['2027-01-02'] === -212478,
+        'Los días vacíos muestran también el saldo negativo arrastrado sin alterar el cierre.');
     $crossReset = personal_balance_ledger($workerId, ['2026-10-01','2026-11-29'], ['2026-11','2026-12']);
     $check($crossReset['daily']['2026-10-01'] === 55000
         && $crossReset['openings']['2026-11'] === 20000
@@ -122,6 +128,9 @@ try {
         && $withoutNovember['daily']['2026-11-29'] === -228478
         && $withoutNovember['openings']['2026-12'] === -228478,
         'Sin inicial de noviembre no se recupera octubre: los movimientos de noviembre parten de cero.');
+    $emptyUnregistered = personal_balance_ledger($workerId, ['2026-11-01']);
+    $check(!isset($emptyUnregistered['daily']['2026-11-01']) && $emptyUnregistered['openings']['2026-11'] === null,
+        'Una fila vacía no crea un saldo cero si todavía no existe inicial ni movimiento.');
 } finally {
     if (ob_get_level() > 0) ob_end_clean();
     $pdo->rollBack();

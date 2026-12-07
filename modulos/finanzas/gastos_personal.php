@@ -167,6 +167,11 @@ function personal_balance_ledger(int $workerId, array $visibleDates, array $requ
     foreach (array_keys($markedDays + $deposits + $depositAdjustments + $outgoing + $hourPurchases + $manualInitialDays) as $date) {
         $datesByMonth[substr($date, 0, 7)][$date] = true;
     }
+    // Mostrar el saldo vigente también en filas visibles sin movimientos,
+    // sin convertirlas en operaciones ni generar un saldo inicial ficticio.
+    foreach ($visibleDates as $date) {
+        $datesByMonth[substr($date, 0, 7)][$date] ??= false;
+    }
     $remainingByDate = [];
     $openingByMonth = [];
     $balance = 0;
@@ -185,7 +190,11 @@ function personal_balance_ledger(int $workerId, array $visibleDates, array $requ
         $openingByMonth[$month] = $hasBalance ? $balance : null;
         $dates = $datesByMonth[$month] ?? [];
         ksort($dates);
-        foreach ($dates as $date => $_) {
+        foreach ($dates as $date => $hasMovement) {
+            if (!$hasMovement) {
+                if ($hasBalance && isset($visible[$date])) $remainingByDate[$date] = $balance;
+                continue;
+            }
             $balance += $deposits[$date] ?? 0;
             $balance += $depositAdjustments[$date] ?? 0;
             if (array_key_exists($date, $markedDays) || isset($deposits[$date]) || isset($outgoing[$date]) || isset($hourPurchases[$date]) || isset($manualInitialDays[$date])) {
