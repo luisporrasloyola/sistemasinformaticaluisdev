@@ -40,6 +40,19 @@ $depositDbError = false;
 $depositPeriodError = '';
 $depositSearch = mb_substr(trim(is_string($_GET['buscar'] ?? null) ? $_GET['buscar'] : ''), 0, 100);
 $depositPage = max(1, min(10000, (int) ($_GET['pagina'] ?? 1)));
+$notificationRecordId = max(0, (int) ($_GET['registro_cambio'] ?? 0));
+if ($notificationRecordId && !is_personal_role()) {
+    // Buscar la fecha actual: el depósito puede haberse editado de nuevo tras la notificación.
+    $targetStmt=db()->prepare('SELECT deposit_date FROM finance_personal_deposits WHERE id=?');
+    $targetStmt->execute([$notificationRecordId]);
+    $targetDate=$targetStmt->fetchColumn();
+    if ($targetDate) {
+        $_GET['periodo']='mes'; $_GET['mes']=substr((string)$targetDate,0,7); $_GET['buscar']=''; $depositSearch='';
+        $rankStmt=db()->prepare('SELECT COUNT(*) FROM finance_personal_deposits WHERE deposit_date BETWEEN ? AND ? AND (deposit_date>? OR (deposit_date=? AND id>?))');
+        $rankStmt->execute([substr((string)$targetDate,0,7).'-01',date('Y-m-t',strtotime((string)$targetDate)),$targetDate,$targetDate,$notificationRecordId]);
+        $depositPage=(int)floor((int)$rankStmt->fetchColumn()/25)+1;
+    }
+}
 $depositHasMore = false;
 $depositTotalCents = 0;
 $personalCandidateWhere = '';

@@ -43,7 +43,7 @@ require __DIR__ . '/../../includes/header.php';
                 $status = $remainingCents === 0 ? 'Pagado' : ((string) $payment['due_date'] < $today ? 'Vencido' : 'Por vencer');
                 $statusClass = $status === 'Pagado' ? 'bg-success' : ($status === 'Vencido' ? 'bg-danger' : 'bg-warning text-dark');
             ?>
-                <tr>
+                <tr data-finance-payment-id="<?= (int) $payment['id'] ?>">
                     <td><?= e((string) $payment['creditor']) ?></td>
                     <td class="text-nowrap"><?= e(date('d/m/Y', strtotime((string) $payment['due_date']))) ?></td>
                     <td class="text-nowrap"><strong>S/ <?= number_format($remainingCents / 100, 2, '.', ',') ?></strong><small class="d-block text-muted">Deuda: S/ <?= number_format($totalCents / 100, 2, '.', ',') ?> · Abonado: S/ <?= number_format($paidCents / 100, 2, '.', ',') ?></small></td>

@@ -43,7 +43,7 @@
             if (!data.events.length) { const empty=document.createElement('div'); empty.className='p-3 text-muted'; empty.textContent=search?'No se encontraron cambios para ese trabajador.':'Aún no hay cambios registrados.'; list.append(empty); }
             data.events.forEach(event=>{
                 const item=document.createElement('a');
-                item.href=category==='gastos' ? `${window.APP_URL}/modulos/finanzas/gastos_personal.php?${new URLSearchParams({trabajador_id:event.worker_id,periodo:'mes',mes:event.mark_date.slice(0,7),fecha_cambio:event.mark_date,cambio_id:event.id})}` : `${window.APP_URL}/modulos/finanzas/${category==='depositos'?'depositos_personal.php':'pagos_pendientes.php'}`;
+                item.href=category==='gastos' ? `${window.APP_URL}/modulos/finanzas/gastos_personal.php?${new URLSearchParams({trabajador_id:event.worker_id,periodo:'mes',mes:event.mark_date.slice(0,7),fecha_cambio:event.mark_date,cambio_id:event.id})}` : `${window.APP_URL}/modulos/finanzas/${category==='depositos'?'depositos_personal.php':'pagos_pendientes.php'}?${new URLSearchParams({registro_cambio:event.record_id})}`;
                 item.className='d-block p-3 border-bottom text-decoration-none';
                 if (Number(event.id)>Number(data.last_seen_id)) item.classList.add('bg-light');
                 const line=(label,value,color,weight)=>{
@@ -79,4 +79,19 @@
     next.addEventListener('click',()=>{if (nextCursor) {cursors.push(nextCursor); load();}});
     document.addEventListener('visibilitychange',()=>{if (!document.hidden) status();});
     status(); setInterval(status,60000);
+    const targetId=new URLSearchParams(window.location.search).get('registro_cambio');
+    if (/^[1-9]\d*$/.test(targetId || '')) {
+        const pathname=window.location.pathname;
+        const selector=pathname.endsWith('/depositos_personal.php') ? '#personalDepositRows tr[data-id]' : pathname.endsWith('/pagos_pendientes.php') ? 'tr[data-finance-payment-id]' : '';
+        const target=selector ? [...document.querySelectorAll(selector)].find(row=>(row.dataset.id || row.dataset.financePaymentId)===targetId) : null;
+        if (target) {
+            target.classList.add('finance-notification-highlight');
+            target.scrollIntoView({behavior:'smooth',block:'center',inline:'nearest'});
+            setTimeout(()=>target.classList.remove('finance-notification-highlight'),8000);
+        } else if (selector) {
+            const notice=document.createElement('div'); notice.className='alert alert-info mt-2'; notice.textContent='El registro de esta notificación ya no está disponible.';
+            document.querySelector('.page-title')?.after(notice);
+        }
+        const clean=new URL(window.location.href); clean.searchParams.delete('registro_cambio'); history.replaceState(null,'',clean);
+    }
 })();

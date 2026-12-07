@@ -8,7 +8,7 @@ $user = current_user();
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="<?= e(csrf_token()) ?>">
-    <style>#financeNotifCategories .btn,#financeNotifCategories .btn:hover,#financeNotifCategories .btn:focus { font-size:.68rem!important; line-height:1.2; min-height:34px; flex:0 0 auto; white-space:nowrap; padding:.35rem .5rem; border-radius:6px; }</style>
+    <style>#financeNotifCategories .btn,#financeNotifCategories .btn:hover,#financeNotifCategories .btn:focus { font-size:.68rem!important; line-height:1.2; min-height:34px; flex:0 0 auto; white-space:nowrap; padding:.35rem .5rem; border-radius:6px; } tr.finance-notification-highlight > td { background:#eaf3ff!important; box-shadow:inset 0 2px #93c5fd,inset 0 -2px #93c5fd; }</style>
     <title><?= e(APP_NAME) ?></title>
     <link rel="preconnect" href="https://rsms.me">
     <link href="https://rsms.me/inter/inter.css" rel="stylesheet">
