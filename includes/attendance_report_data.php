@@ -23,6 +23,18 @@ function attendance_report_stamp_date(string $stamp): string
     return $stamp !== '' ? (new DateTimeImmutable($stamp))->format('d/m/Y') : '-';
 }
 
+/** Oculta filas pendientes sin marcación ni programación explícita; conserva días especiales. */
+function attendance_report_visible_rows(array $rows): array
+{
+    return array_values(array_filter($rows, static fn(array $row): bool =>
+        (string)($row['state_key'] ?? '') !== 'pending'
+        || !empty($row['explicit_program'])
+        || !empty($row['calendar_event_type'])
+        || !empty($row['segment_worked'])
+        || !empty($row['mark_pairs'])
+    ));
+}
+
 /** Distingue una marcación real de la continuidad de un tramo en otra fecha. */
 function attendance_report_pair_display(array $pair, string $date, string $type): array
 {
@@ -32,8 +44,9 @@ function attendance_report_pair_display(array $pair, string $date, string $type)
     if ($actualDate === $date) {
         return ['time' => (string) $pair[$type . '_time'], 'detail' => attendance_report_stamp_date($stamp)];
     }
-    return ['time' => 'Continuación', 'detail' => ($type === 'entry' ? 'Desde ' : 'Hasta ')
-        . attendance_report_stamp_date($stamp) . ' ' . substr($stamp, 11, 5)];
+    return ['time' => $type === 'entry' ? '00:00' : '24:00',
+        'detail' => ($type === 'entry' ? 'Entrada: ' : 'Salida: ')
+            . attendance_report_stamp_date($stamp) . ' ' . substr($stamp, 11, 5)];
 }
 
 function attendance_report_trips_by_date(array $trips): array
@@ -60,6 +73,14 @@ function attendance_report_rest_justifications_available(): bool
         if ($error->getCode() === '42S02') return $available = false;
         throw $error;
     }
+}
+
+function attendance_report_hour_adjustments_available(): bool
+{
+    static $available = null;
+    if ($available !== null) return $available;
+    try { db()->query('SELECT worker_id FROM attendance_worked_hour_adjustments LIMIT 0'); return $available = true; }
+    catch (PDOException $error) { if ($error->getCode() === '42S02') return $available = false; throw $error; }
 }
 
 function attendance_report_worked_doublings_available(): bool
@@ -89,6 +110,14 @@ function attendance_report_hour_purchase_days_available(): bool
     }
 }
 
+function attendance_purchase_ranges_available(): bool
+{
+    static $available = null;
+    if ($available !== null) return $available;
+    try { db()->query('SELECT purchase_end_date FROM attendance_hour_purchases LIMIT 0'); return $available = true; }
+    catch (PDOException $error) { if (in_array($error->getCode(), ['42S02','42S22'], true)) return $available = false; throw $error; }
+}
+
 function attendance_report_hour_purchases(int $workerId, string $dateFrom, string $dateTo): array
 {
     if ($workerId <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom)
@@ -101,6 +130,7 @@ function attendance_report_hour_purchases(int $workerId, string $dateFrom, strin
         $fields = $daysAvailable
             ? 'p.id, p.purchase_date, p.purchase_unit, p.quantity_decimal, p.hours_decimal, p.hourly_rate,'
             : "p.id, p.purchase_date, 'hour' AS purchase_unit, p.hours_decimal AS quantity_decimal, p.hours_decimal, p.hourly_rate,";
+        $fields .= attendance_purchase_ranges_available() ? 'p.purchase_end_date,' : 'NULL AS purchase_end_date,';
         $stmt = db()->prepare('SELECT ' . $fields . '
                 p.total_amount, p.purchased_minutes, COALESCE(u.name, \'\') AS registered_by
             FROM attendance_hour_purchases p
@@ -556,6 +586,12 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
     }
     $earlyOvertimeAuthorized = [];
     $workedHourDoublings = [];
+    $workedHourAdjustments = [];
+    if (attendance_report_hour_adjustments_available()) {
+        $adjustStmt = db()->prepare('SELECT worker_id, work_date FROM attendance_worked_hour_adjustments WHERE work_date BETWEEN ? AND ?' . ($workerId > 0 ? ' AND worker_id = ?' : ''));
+        $adjustStmt->execute($workerId > 0 ? [$dateFrom, $dateTo, $workerId] : [$dateFrom, $dateTo]);
+        foreach ($adjustStmt as $adjustment) $workedHourAdjustments[(int) $adjustment['worker_id']][(string) $adjustment['work_date']] = true;
+    }
     $laborRegimes = [];
     $laborCycleDates = [];
     try {
@@ -801,6 +837,11 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
             if ($entry && $exit) {
                 $workedMinutes = attendance_report_diff_minutes((string) $entry['mark_time'], (string) $exit['mark_time']);
             }
+            // Tiempo bruto de los tramos cerrados que corresponden a esta fecha,
+            // antes del almuerzo y de cualquier ajuste o multiplicador.
+            $elapsedMinutes = $activeSegmentDay
+                ? (int) $segmentDay['gross_minutes']
+                : (($entry && $exit) ? $workedMinutes : null);
             if ($scheduleDay && ($entry || $exit)) {
                 $components = attendance_report_overtime_components(
                     (string) ($scheduleDay['entry_time'] ?? $scheduleDay['entry_start'] ?? ''),
@@ -859,6 +900,8 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
             }
             if ($holidayCalendarOnlyMarks) $lateMinutes = 0;
             $baseWorkedMinutes = $workedMinutes;
+            $hourAdjustmentSelected = !empty($workedHourAdjustments[$id][$date]);
+            $hourAdjustmentApplied = $hourAdjustmentSelected && $workedMinutes > 0 && (($entry && $exit) || $activeSegmentDay);
             $workedDoubleSelected = isset($workedHourDoublings[$date]);
             $extraDayNumber = (int) ($extraDaysByWorker[$id][$date] ?? 0);
             $extraDay = $extraDayNumber > 0 && ($entry || $exit || $activeSegmentDay) && $date < $today
@@ -891,6 +934,8 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 $extraDayMinutes *= 2;
                 $overtimeMinutes = $baseOvertimeMinutes * 2;
             }
+            // Ajuste administrativo de horas trabajadas; no modifica las marcaciones ni la base de horas extras.
+            if ($hourAdjustmentApplied) $workedMinutes += 60;
 
             $latestManualComment = $latestManualComments[$id][$date][$aid] ?? null;
             if ($manualOverride) {
@@ -931,6 +976,7 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 'entry_administrative_reason' => (string) ($entry['administrative_reason'] ?? ''),
                 'exit_administrative_reason' => (string) ($exit['administrative_reason'] ?? ''),
                 'schedule' => $scheduleLabel,
+                'explicit_program' => !empty($dateProgramsMap),
                 'schedule_id' => $effectiveScheduleId,
                 'scheduled_entry' => $hasSchedule ? attendance_report_time($scheduleDay['entry_time'] ?? $scheduleDay['entry_start'] ?? null) : '-',
                 'tolerance_minutes' => $hasSchedule ? max(0,(int)($scheduleDay['tolerance_minutes'] ?? 0)) : null,
@@ -943,6 +989,8 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 'state_class' => $extraDay ? 'report-state-extra-day' : ($laborCycle && $laborCycle['rest'] && ($eventType === '' || $eventType === 'rest') ? 'report-state-rest' : $state['class']),
                 'journey_key' => $journeyKey, 'journey_label' => $journey['label'], 'journey_class' => $journey['class'],
                 'worked_minutes' => $workedMinutes, 'base_worked_minutes' => $baseWorkedMinutes,
+                'elapsed_minutes' => $elapsedMinutes,
+                'hour_adjustment_selected' => $hourAdjustmentSelected, 'hour_adjustment_applied' => $hourAdjustmentApplied,
                 'segment_worked' => (bool) ($activeSegmentDay && $segmentDay['gross_minutes'] > 0),
                 'mark_pairs' => !$manualOverride && !$calendarSuppressesMarks
                     ? ($segmentPairsByDay[$id][$date] ?? []) : [],

@@ -25,7 +25,7 @@ if ($workerId <= 0 || !attendance_report_valid_period($dateFrom, $dateTo)) {
 $report = attendance_report_build($dateFrom, $dateTo, $workerId);
 $worker = $report['worker'];
 if (!$worker) { http_response_code(404); exit('Trabajador no encontrado.'); }
-$assignment = $report['assignment']; $summary = $report['summary']; $rows = $report['individual_rows']; $note = $report['note']; $trips = $report['trips'] ?? [];
+$assignment = $report['assignment']; $summary = $report['summary']; $rows = attendance_report_visible_rows($report['individual_rows']); $note = $report['note']; $trips = $report['trips'] ?? [];
 $tripsByDate = attendance_report_trips_by_date($trips);
 $h = static fn(mixed $value): string => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
 $month = substr($dateFrom, 0, 7);
@@ -62,14 +62,14 @@ if ($signatureFile && $appRoot && str_starts_with($signatureFile, $appRoot . DIR
 $markCell = static function (array $row, string $type) use ($h): string {
     if (!empty($row['mark_pairs'])) {
         $lines = [];
-        foreach ($row['mark_pairs'] as $index => $pair) {
+        foreach (array_reverse($row['mark_pairs']) as $pair) {
             $display = attendance_report_pair_display($pair, (string) $row['date'], $type);
-            $lines[] = '<span title="' . $h($pair[$type . '_at'] . ' · ' . $pair[$type . '_location']) . '">'
-                . ($index + 1) . '. ' . $h($display['time'])
-                . ' (' . $h($display['detail']) . ')'
-                . ($pair[$type . '_administrative'] ? ' (Adm.)' : '') . '</span>';
+            $detail = preg_replace('/^(Entrada|Salida): /', '', $display['detail']);
+            $lines[] = '<div class="pair-line">' . $h($display['time'])
+                . ($pair[$type . '_at'] !== '' ? '<br><span class="muted">' . $h($detail) . '</span>' : '')
+                . ($pair[$type . '_administrative'] ? ' (Adm.)' : '') . '</div>';
         }
-        return implode('<br>', $lines);
+        return implode('', $lines);
     }
     $value = $h($row[$type]);
     if (!empty($row[$type . '_at'])) $value .= '<br><span class="muted">' . $h(attendance_report_stamp_date($row[$type . '_at'])) . '</span>';
@@ -97,15 +97,23 @@ foreach ($rows as $row) {
     if (!empty($row['accumulation_overtime_minutes'])) $overtimeCell .= '<br><span class="muted">Acumulación: ' . $h(attendance_report_minutes_label((int) $row['accumulation_overtime_minutes'])) . '</span>';
     if (!empty($row['overtime_double_applied'])) $overtimeCell .= '<br><span class="muted">Base ' . $h(attendance_report_minutes_label((int) $row['base_overtime_minutes'])) . ' &times;2</span>';
     $workedCell = ($row['entry'] !== '-' && $row['exit'] !== '-') || !empty($row['segment_worked']) || !empty($row['holiday_schedule_credit']) ? $h(attendance_report_minutes_label((int) $row['worked_minutes'])) : '-';
-    if (count($row['mark_pairs'] ?? []) > 1) $workedCell .= '<br><span class="muted">Acumulado de ' . count($row['mark_pairs']) . ' tramos</span>';
+    if (count($row['mark_pairs'] ?? []) > 1) $workedCell .= '<br><span class="muted">Horas de esta fecha · ' . count($row['mark_pairs']) . ' tramos</span>';
     if (($row['calendar_event_type'] ?? '') === 'holiday' && $row['entry'] !== '-' && $row['exit'] !== '-') $workedCell .= '<br><span class="muted">Marcación neta</span>';
     elseif (!empty($row['holiday_double_applied']) && $workedCell !== '-') $workedCell .= '<br><span class="muted">Horario ×2 por feriado</span>';
     if (!empty($row['holiday_schedule_credit'])) $workedCell .= '<br><span class="muted">Crédito de feriado según horario</span>';
     if (!empty($row['holiday_cross_date_review'])) $workedCell .= '<br><span class="muted">Revisar crédito de feriado nocturno</span>';
     if (!empty($row['lunch_deduction_minutes'])) $workedCell .= '<br><span class="muted">Almuerzo −' . $h(attendance_report_minutes_label((int) $row['lunch_deduction_minutes'])) . '</span>';
-    $bodyRows .= '<tr><td>' . date('d/m/Y', strtotime($row['date'])) . '</td><td>' . $h($row['weekday']) . '</td><td class="schedule">' . $h($row['schedule']) . '</td><td>' . ($row['tolerance_minutes'] !== null ? (int)$row['tolerance_minutes'].' min' : '-') . '</td><td>' . $h($row['project'] ?? '-') . '</td><td>' . $entryRoute . '</td><td>' . $h($row['exit_location']) . '</td><td>' . $markCell($row, 'entry') . '</td><td>' . $markCell($row, 'exit') . '</td><td>' . ($row['late_minutes'] ? $h(attendance_report_minutes_label((int) $row['late_minutes'])) : '-') . '</td><td>' . $overtimeCell . '</td><td>' . $workedCell . '</td><td><span class="state ' . $stateClass . '"><b>' . $h($row['state_code']) . '</b></span></td><td><span class="journey">' . $h($row['journey_label']) . '</span></td></tr>';
+    if (!empty($row['hour_adjustment_applied'])) $workedCell .= '<br><span class="muted">Ajuste +1 h</span>';
+    $timeCell = isset($row['elapsed_minutes']) ? $h(attendance_report_minutes_label((int) $row['elapsed_minutes'])) : '-';
+    if (!empty($row['mark_pairs'])) {
+        $timeCell = '';
+        foreach (array_reverse($row['mark_pairs']) as $pair) {
+            $timeCell .= '<div class="pair-line">' . (isset($pair['gross_minutes_on_date']) ? $h(attendance_report_minutes_label((int) $pair['gross_minutes_on_date'])) : '-') . '</div>';
+        }
+    }
+    $bodyRows .= '<tr><td>' . date('d/m/Y', strtotime($row['date'])) . '</td><td>' . $h($row['weekday']) . '</td><td class="schedule">' . $h($row['schedule']) . '</td><td>' . ($row['tolerance_minutes'] !== null ? (int)$row['tolerance_minutes'].' min' : '-') . '</td><td>' . $h($row['project'] ?? '-') . '</td><td>' . $entryRoute . '</td><td>' . $h($row['exit_location']) . '</td><td>' . $markCell($row, 'entry') . '</td><td>' . $markCell($row, 'exit') . '</td><td>' . $timeCell . '</td><td>' . $workedCell . '</td><td>' . $overtimeCell . '</td><td>' . ($row['late_minutes'] ? $h(attendance_report_minutes_label((int) $row['late_minutes'])) : '-') . '</td><td>' . ($row['state_code'] === 'PEN' ? '' : '<span class="state ' . $stateClass . '"><b>' . $h($row['state_code']) . '</b></span>') . '</td><td><span class="journey">' . $h($row['journey_label']) . '</span></td></tr>';
 }
-if ($bodyRows === '') $bodyRows = '<tr><td colspan="14" class="center">No hay jornadas en el periodo seleccionado.</td></tr>';
+if ($bodyRows === '') $bodyRows = '<tr><td colspan="15" class="center">No hay jornadas en el periodo seleccionado.</td></tr>';
 $tripSection = '';
 if ($trips) {
     $tripRows = '';
@@ -212,12 +220,13 @@ $html = '<!doctype html><html lang="es"><head><meta charset="utf-8"><style>
 table.monthly-head,table.monthly-rates,table.monthly-days,table.monthly-hour-ledger{width:100%;border-collapse:separate;border-spacing:4px;table-layout:fixed}.monthly-head td{vertical-align:top;padding:5px}.monthly-worker{width:24%;border-right:2px solid #183152}.monthly-worker span,.monthly-worker b,.monthly-worker small{display:block}.monthly-worker span{color:#2468e8;font-size:7px;font-weight:bold}.monthly-worker b{font-size:11px}.monthly-worker small{margin-top:5px;color:#607089}.monthly-person-data{width:60%;line-height:1.5}.monthly-count{width:16%;text-align:right;font-weight:bold;background:#f4f7fc;border:1px solid #d1deed;border-radius:5px}.monthly-rates{margin:4px 0 5px}.monthly-rates td{text-align:center;padding:5px;background:#f3f6fa;border:1px solid #8898ac;border-radius:15px}.monthly-days{margin:2px 0 4px}.monthly-days>tbody>tr>td{vertical-align:top}.monthly-work-column{width:26%}.monthly-other-column{width:44%}.monthly-rest-column{width:30%}.monthly-worked,.monthly-rest-total{text-align:center;padding:6px;border:1px solid #399576;border-radius:15px;background:#f0faf5;font-weight:bold}.monthly-rest-total{border-color:#ed9f61;background:#f7f9fc}.monthly-mini{width:100%;table-layout:fixed;border-spacing:3px;margin-top:3px}.monthly-mini td{text-align:center;vertical-align:middle;height:47px;padding:4px 2px;border:1px solid #a8a3ce;border-radius:12px;background:#f4f7fc;font-size:7px;font-weight:bold}.monthly-mini b{display:block;margin-top:5px;font-size:10px}.monthly-special td{border-color:#edaa72;height:68px}.monthly-rest-column .monthly-mini td{border-color:#edaa72}.monthly-footnote{margin:2px 4px;color:#61708a;font-size:6.5px}.monthly-worked-hours{text-align:center;margin:5px 4px;padding:6px;border:2px solid #298462;border-radius:15px;background:#f0faf5;font-weight:bold;font-size:9px}.monthly-hour-ledger{margin:3px 0 6px}.monthly-hour-ledger>tbody>tr>td{vertical-align:top}.monthly-hour-source{width:25%}.monthly-hour-extra{width:46%;background:#e8ebef;border-radius:10px}.monthly-hour-balance{width:29%}.monthly-hour-card{text-align:center;padding:6px 4px;margin-bottom:4px;border:1px solid #9db5ce;border-radius:10px;background:#f4f7fc;font-size:7px}.monthly-hour-card span,.monthly-hour-card b,.monthly-hour-card small{display:block}.monthly-hour-card b{margin-top:4px;font-size:12px}.monthly-hour-card small{font-size:6px;color:#65738a}.monthly-hour-extra table{width:100%;table-layout:fixed}.monthly-hour-extra td{width:50%;vertical-align:middle}.monthly-hour-extra .monthly-hour-card{margin:2px}.monthly-hour-total{border:2px solid #298462}.monthly-hour-balance .monthly-hour-card{border:2px solid #ed8439;padding:19px 4px}.monthly-hour-balance b{font-size:14px}
 .monthly-hour-days{display:block;margin:3px 0;color:#173c75;font-size:9px;font-style:normal;font-weight:bold}
 .state-extra-day{background:#e0f2fe;color:#075985}
+.pair-line{height:30px;line-height:1.2}
 </style></head><body>
 <div class="header"><div class="period"><b>Periodo</b><br>' . date('d/m/Y', strtotime($dateFrom)) . ' - ' . date('d/m/Y', strtotime($dateTo)) . '<br><span class="muted">Generado: ' . date('d/m/Y H:i') . '</span></div><h1>REPORTE INDIVIDUAL DE ASISTENCIA</h1><div class="muted">Life Maquinarias · Control de personal</div></div>
 ' . $monthlyHtml . '
 ' . $hourPurchaseSection . '
 ' . $hourDiscountSection . '
-<div class="muted">Si la salida supera los 15 minutos de tolerancia, se cuenta todo el tiempo desde la hora programada.</div><h2 class="section">Detalle diario</h2><table class="detail"><thead><tr><th>Fecha</th><th>Día</th><th>Horario</th><th>Tolerancia</th><th style="width:10%">Proyecto</th><th>Lugar de entrada</th><th>Lugar de salida</th><th>Entrada</th><th>Salida</th><th>Tardanza</th><th>Horas extras</th><th>Horas trabajadas</th><th>Asistencia</th><th>Jornada</th></tr></thead><tbody>' . $bodyRows . '</tbody></table>
+<h2 class="section">Detalle diario</h2><table class="detail"><thead><tr><th>Fecha</th><th>Día</th><th>Horario</th><th>Tolerancia</th><th>Proyecto</th><th>Lugar de entrada</th><th>Lugar de salida</th><th>Entrada</th><th>Salida</th><th>Tiempo</th><th>Horas trabajadas</th><th>Horas extras</th><th>Tardanza</th><th>Est. de asist.</th><th>Estado de jornada</th></tr></thead><tbody>' . $bodyRows . '</tbody></table>
 ' . $tripSection . '
 <div class="note" style="border-left:1px solid #cbd9ea"><b>Observación general del responsable</b><br><br>' . $h($note['observation'] ?? 'Sin observaciones.') . '</div>
 <table class="signatures" style="margin-top:65px"><tr><td><div class="line"><b>' . $h($responsible) . '</b><br><span class="muted">Responsable del reporte</span></div></td><td>' . $signatureHtml . '<div class="line"><b>' . $h($worker['full_name']) . '</b><br><span class="muted">Trabajador</span></div></td></tr></table>

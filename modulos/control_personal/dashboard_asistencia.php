@@ -397,6 +397,18 @@ try {
 }
 $dashboardSegmentTotals = [];
 $dashboardSegmentPairs = [];
+$purchasedDayRanges = [];
+if ($matrixRows && attendance_purchase_ranges_available()) {
+    foreach (array_chunk(array_keys($matrixRows), 400) as $workerIds) {
+        $placeholders=implode(',',array_fill(0,count($workerIds),'?'));
+        $rangeStmt=db()->prepare("SELECT worker_id,purchase_date,purchase_end_date FROM attendance_hour_purchases WHERE worker_id IN ($placeholders) AND purchase_unit='day' AND purchase_end_date IS NOT NULL AND purchase_date<=? AND purchase_end_date>=?");
+        $rangeStmt->execute([...$workerIds,$monthEnd,$monthStart]);
+        foreach ($rangeStmt as $range) {
+            $from=max($monthStart,(string)$range['purchase_date']); $to=min($monthEnd,(string)$range['purchase_end_date']);
+            for ($date=new DateTimeImmutable($from);$date->format('Y-m-d')<=$to;$date=$date->modify('+1 day')) $purchasedDayRanges[(int)$range['worker_id']][$date->format('Y-m-d')]=true;
+        }
+    }
+}
 if ($matrixRows && attendance_segments_schema_available(db())) {
     $dashboardSegments = attendance_segment_records_for_period(db(), array_keys($matrixRows), $monthStart, $monthEnd);
     $dashboardSegmentTotals = attendance_segment_daily_totals($dashboardSegments, $scheduleDaysBySchedule);
@@ -652,6 +664,7 @@ document.addEventListener('DOMContentLoaded', () => {
     <div class="attendance-matrix-legend mb-3" aria-label="Leyenda de la matriz mensual">
         <span class="legend-attended"><strong>A</strong> Asisti&oacute;</span>
         <span class="legend-extra-day"><strong>DE</strong> Día Extra (numerado por trabajador)</span>
+        <span class="legend-purchased-day"><strong>DC</strong> Día comprado</span>
         <span class="legend-absent"><strong>F</strong> Falta</span>
         <span class="legend-attendance-warning"><strong>T</strong> Tarde</span>
         <span class="legend-early-exit"><strong>ASA</strong> Asisti&oacute; con salida anticipada</span>
@@ -795,6 +808,11 @@ document.addEventListener('DOMContentLoaded', () => {
                             $attendanceCode = 'DE' . $extraDayNumber;
                             $attendanceLabel = 'Día Extra ' . $extraDayNumber;
                         }
+                        $isPurchasedDay = isset($purchasedDayRanges[(int)$worker['worker_id']][$cellDate]);
+                        if ($isPurchasedDay) {
+                            $attendanceCode = 'DC';
+                            $attendanceLabel = 'Día comprado';
+                        }
 
                         $cellClass = preg_match('/^DE[1-9][0-9]*$/', $attendanceCode) ? 'matrix-extra-day' : match ($attendanceCode) {
                             'F' => 'matrix-absent',
@@ -815,6 +833,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         if ($laborCycle && $attendanceCode === $laborCycle['code']) {
                             $cellClass = $laborCycle['rest'] ? 'matrix-rest' : ($laborCycle['transition'] ? 'matrix-non-working' : 'matrix-ok');
                         }
+                        if ($isPurchasedDay) $cellClass = 'matrix-purchased-day';
                         if (!$isAssignedPeriod && $attendanceCode === '' && !$calendarEvent) {
                             $cellClass = 'matrix-empty';
                         }

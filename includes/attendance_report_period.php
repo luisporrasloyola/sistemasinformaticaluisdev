@@ -15,3 +15,10 @@ function attendance_report_valid_period(string $from, string $to): bool
         && $from <= $to
         && (new DateTimeImmutable($from))->diff(new DateTimeImmutable($to))->days < 366;
 }
+
+/** Cuenta días calendario, incluyendo los dos extremos. */
+function attendance_purchase_range_days(string $from, string $to): int
+{
+    if (!attendance_report_valid_period($from, $to)) throw new InvalidArgumentException('Rango de compra inválido.');
+    return (int) (new DateTimeImmutable($from))->diff(new DateTimeImmutable($to))->days + 1;
+}

@@ -25,7 +25,7 @@ $worker = $report['worker'];
 if (!$worker) { http_response_code(404); exit('Trabajador no encontrado.'); }
 $assignment = $report['assignment'];
 $summary = $report['summary'];
-$rows = $report['individual_rows'];
+$rows = attendance_report_visible_rows($report['individual_rows']);
 $note = $report['note'];
 $trips = $report['trips'] ?? [];
 $tripsByDate = attendance_report_trips_by_date($trips);
@@ -72,7 +72,7 @@ $summaryRows[] = xlsx_row(20, [xlsx_cell(1, 20, 'Horas de descuento (+ saldo)', 
 $summaryRows[] = xlsx_row(21, [xlsx_cell(1, 21, 'OBSERVACIÓN GENERAL DEL RESPONSABLE', 1)], 22);
 $summaryRows[] = xlsx_row(22, [xlsx_cell(1, 22, $note['observation'] ?? 'Sin observaciones.', 9)], 45);
 $summaryRows[] = xlsx_row(23, [xlsx_cell(1, 23, $month === '2026-10' && !empty($hoursBook['opening_adjustment']) ? 'HEMP ajustado para octubre; septiembre no cambia.' : 'DE: tiempo neto trabajado; x2 si está activado', 9)], 22);
-$headers = ['Fecha', 'Día', 'Horario', 'Tolerancia', 'Proyecto', 'Lugar de entrada', 'Lugar de salida', 'Entrada', 'Salida', 'Tardanza', 'Horas extras (total / DE / feriado / entrada / salida)', 'Horas trabajadas', 'Estado de asistencia', 'Estado de jornada'];
+$headers = ['Fecha', 'Día', 'Horario', 'Tolerancia', 'Proyecto', 'Lugar de entrada', 'Lugar de salida', 'Entrada', 'Salida', 'Tiempo', 'Horas trabajadas', 'Horas extras', 'Tardanza', 'Est. de asist.', 'Estado de jornada'];
 $summaryRows[] = xlsx_row(24, [xlsx_cell(1, 24, 'DETALLE DIARIO DE ASISTENCIA', 1)], 24);
 $headerCells = [];
 foreach ($headers as $index => $header) $headerCells[] = xlsx_cell($index + 1, 25, $header, 1);
@@ -85,43 +85,48 @@ foreach ($rows as $row) {
     foreach ($dayTrips as $trip) $entryRoute .= "\n→ " . (string) $trip['first_destination'];
     $entryLabel = $row['entry'] . ($row['entry_administrative'] ? ' | Administrativa; por ' . ($row['entry_administrative_actor'] ?: 'Administrador') . '; motivo: ' . ($row['entry_administrative_reason'] ?: '-') : '');
     $exitLabel = $row['exit'] . (!empty($row['exit_at']) ? ' | ' . attendance_report_stamp_date($row['exit_at']) : '') . ($row['exit_administrative'] ? ' | Administrativa; por ' . ($row['exit_administrative_actor'] ?: 'Administrador') . '; motivo: ' . ($row['exit_administrative_reason'] ?: '-') : '');
+    $timeLabel = isset($row['elapsed_minutes']) ? attendance_report_minutes_label((int) $row['elapsed_minutes']) : '-';
     if (!empty($row['mark_pairs'])) {
-        $entryLabel = implode("\n", array_map(static fn(array $pair, int $index): string =>
-            ($index + 1) . '. ' . attendance_report_pair_display($pair, (string) $row['date'], 'entry')['time'] . ' (' . attendance_report_pair_display($pair, (string) $row['date'], 'entry')['detail'] . ')'
-            . ($pair['entry_administrative'] ? ' (Administrativa)' : ''),
-            $row['mark_pairs'], array_keys($row['mark_pairs'])));
-        $exitLabel = implode("\n", array_map(static fn(array $pair, int $index): string =>
-            ($index + 1) . '. ' . attendance_report_pair_display($pair, (string) $row['date'], 'exit')['time'] . ' (' . attendance_report_pair_display($pair, (string) $row['date'], 'exit')['detail'] . ')'
-            . ($pair['exit_administrative'] ? ' (Administrativa)' : ''),
-            $row['mark_pairs'], array_keys($row['mark_pairs'])));
+        $pairs = array_reverse($row['mark_pairs']);
+        $formatPair = static function (array $pair, string $type) use ($row): string {
+            $display = attendance_report_pair_display($pair, (string) $row['date'], $type);
+            $detail = $pair[$type . '_at'] !== '' ? preg_replace('/^(Entrada|Salida): /', '', $display['detail']) : '';
+            return $display['time'] . (!empty($pair[$type . '_administrative']) ? ' (Adm.)' : '') . "\n" . $detail;
+        };
+        $entryLabel = implode("\n", array_map(static fn(array $pair): string => $formatPair($pair, 'entry'), $pairs));
+        $exitLabel = implode("\n", array_map(static fn(array $pair): string => $formatPair($pair, 'exit'), $pairs));
+        $timeLabel = implode("\n", array_map(static fn(array $pair): string =>
+            (isset($pair['gross_minutes_on_date']) ? attendance_report_minutes_label((int) $pair['gross_minutes_on_date']) : '-') . "\n", $pairs));
     }
     $values = [date('d/m/Y', strtotime($row['date'])), $row['weekday'], $row['schedule'], $row['tolerance_minutes'] !== null ? $row['tolerance_minutes'].' min' : '-', $row['project'] ?? '-', $entryRoute, $row['exit_location'], $entryLabel, $exitLabel,
         $row['late_minutes'] ? attendance_report_minutes_label((int) $row['late_minutes']) : '-',
         $row['overtime_minutes'] ? 'Total: ' . attendance_report_minutes_label((int) $row['overtime_minutes']) . (!empty($row['overtime_double_applied']) ? "\nBase " . attendance_report_minutes_label((int) $row['base_overtime_minutes']) . ' x2' : '') . (!empty($row['extra_day_minutes']) ? "\nDía Extra: " . attendance_report_minutes_label((int) $row['extra_day_minutes']) : '') . (!empty($row['holiday_overtime_minutes']) ? "\nFeriado x2: " . attendance_report_minutes_label((int) $row['holiday_overtime_minutes']) . "\nSegún horario neto" : '') . "\nEntrada" . (!empty($row['holiday_double_applied']) && $row['early_overtime_minutes'] > 0 ? ' x2' : '') . ': ' . attendance_report_minutes_label((int) $row['early_overtime_minutes']) . "\nSalida" . (!empty($row['holiday_double_applied']) && $row['exit_overtime_minutes'] > 0 ? ' x2' : '') . ': ' . attendance_report_minutes_label((int) $row['exit_overtime_minutes']) : '-',
         (($row['entry'] !== '-' && $row['exit'] !== '-') || !empty($row['holiday_schedule_credit'])) ? attendance_report_minutes_label((int) $row['worked_minutes']) . ((($row['entry'] !== '-' && $row['exit'] !== '-') && ($row['calendar_event_type'] ?? '') === 'holiday') ? "\nMarcación neta" : (!empty($row['holiday_double_applied']) ? "\nHorario x2 por feriado" : '')) . (!empty($row['holiday_schedule_credit']) ? "\nCrédito de feriado según horario" : '') . (!empty($row['lunch_deduction_minutes']) ? "\nAlmuerzo -" . attendance_report_minutes_label((int) $row['lunch_deduction_minutes']) : '') : '-',
-        $row['state_code'], $row['journey_label']];
+        ($row['state_code'] === 'PEN' ? '' : $row['state_code']), $row['journey_label']];
     if (!empty($row['accumulation_overtime_minutes'])) {
         $values[10] .= "\nAcumulación: " . attendance_report_minutes_label((int) $row['accumulation_overtime_minutes']);
     }
     if (!empty($row['segment_worked']) && $values[11] === '-') {
         $values[11] = attendance_report_minutes_label((int) $row['worked_minutes']);
     }
-    if (count($row['mark_pairs'] ?? []) > 1) $values[11] .= "\nAcumulado de " . count($row['mark_pairs']) . ' tramos';
+    if (count($row['mark_pairs'] ?? []) > 1) $values[11] .= "\nHoras de esta fecha · " . count($row['mark_pairs']) . ' tramos';
+    if (!empty($row['hour_adjustment_applied'])) $values[11] .= "\nAjuste +1 h";
     if (!empty($row['holiday_cross_date_review'])) {
         $values[11] .= "\nRevisar crédito de feriado nocturno";
     }
+    $values = array_merge(array_slice($values, 0, 9), [$timeLabel, $values[11], $values[10], $values[9], $values[12], $values[13]]);
     $cells = [];
-    foreach ($values as $index => $value) $cells[] = xlsx_cell($index + 1, $excelRow, $value, $index === 12 ? $stateStyle : 9);
-    $detailHeight = max((mb_strlen((string) $values[4]) > 42 || $row['entry_administrative'] || $row['exit_administrative']) ? 38 : 25, $row['overtime_minutes'] > 0 ? ((!empty($row['holiday_overtime_minutes']) ? 86 : 54) + (!empty($row['extra_day_minutes']) ? 16 : 0) + (!empty($row['accumulation_overtime_minutes']) ? 16 : 0) + (!empty($row['overtime_double_applied']) ? 16 : 0)) : 25, 17 * max(count($dayTrips) + 1, count($row['mark_pairs'] ?? [])));
+    foreach ($values as $index => $value) $cells[] = xlsx_cell($index + 1, $excelRow, $value, $index === 13 ? $stateStyle : 9);
+    $detailHeight = max((mb_strlen((string) $values[4]) > 42 || $row['entry_administrative'] || $row['exit_administrative']) ? 38 : 25, $row['overtime_minutes'] > 0 ? ((!empty($row['holiday_overtime_minutes']) ? 86 : 54) + (!empty($row['extra_day_minutes']) ? 16 : 0) + (!empty($row['accumulation_overtime_minutes']) ? 16 : 0) + (!empty($row['overtime_double_applied']) ? 16 : 0)) : 25, 17 * (count($dayTrips) + 1), 30 * count($row['mark_pairs'] ?? []));
     $summaryRows[] = xlsx_row($excelRow, $cells, $detailHeight);
     $excelRow++;
 }
-if (!$rows) $summaryRows[] = xlsx_row(25, [xlsx_cell(1, 25, 'No hay jornadas en el periodo seleccionado.', 9)]);
+if (!$rows) $summaryRows[] = xlsx_row(26, [xlsx_cell(1, 26, 'No hay jornadas en el periodo seleccionado.', 9)]);
 $extraMerge = '';
 if ($trips) {
     $sectionRow = $excelRow + 1;
     $summaryRows[] = xlsx_row($sectionRow, [xlsx_cell(1,$sectionRow,'DESPLAZAMIENTOS LABORALES',1)],24);
-    $extraMerge = '<mergeCell ref="A'.$sectionRow.':N'.$sectionRow.'"/>';
+    $extraMerge = '<mergeCell ref="A'.$sectionRow.':O'.$sectionRow.'"/>';
     $excelRow = $sectionRow + 1;
     $tripHeaders=['Fecha','Horario','Inicio','Fin','Duración','Origen','Destino','Proyecto','Estado'];
     $cells=[]; foreach($tripHeaders as $index=>$header)$cells[]=xlsx_cell($index+1,$excelRow,$header,1);
@@ -203,7 +208,7 @@ if (!$hourDiscounts) {
 $lastRow = max(25, $excelRow - 1);
 $mergeCount = ($trips ? 8 : 7) + 2;
 $extraMerge .= $purchaseMerge . $discountMerge;
-$sheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:N' . $lastRow . '"/><sheetViews><sheetView workbookViewId="0" showGridLines="0" zoomScale="90"/></sheetViews><cols><col min="1" max="1" width="25" customWidth="1"/><col min="2" max="2" width="20" customWidth="1"/><col min="3" max="3" width="29" customWidth="1"/><col min="4" max="4" width="20" customWidth="1"/><col min="5" max="5" width="42" customWidth="1"/><col min="6" max="7" width="25" customWidth="1"/><col min="8" max="9" width="46" customWidth="1"/><col min="10" max="10" width="18" customWidth="1"/><col min="11" max="11" width="30" customWidth="1"/><col min="12" max="12" width="19" customWidth="1"/><col min="13" max="13" width="25" customWidth="1"/><col min="14" max="14" width="25" customWidth="1"/></cols><sheetData>' . implode('', $summaryRows) . '</sheetData><mergeCells count="'.$mergeCount.'"><mergeCell ref="A1:F1"/><mergeCell ref="A4:F4"/><mergeCell ref="A8:F8"/><mergeCell ref="A15:F15"/><mergeCell ref="A20:F20"/><mergeCell ref="A21:F21"/><mergeCell ref="A23:N23"/>'.$extraMerge.'</mergeCells></worksheet>';
+$sheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:O' . $lastRow . '"/><sheetViews><sheetView workbookViewId="0" showGridLines="0" zoomScale="90"/></sheetViews><cols><col min="1" max="1" width="25" customWidth="1"/><col min="2" max="2" width="20" customWidth="1"/><col min="3" max="3" width="29" customWidth="1"/><col min="4" max="4" width="20" customWidth="1"/><col min="5" max="5" width="42" customWidth="1"/><col min="6" max="7" width="25" customWidth="1"/><col min="8" max="9" width="46" customWidth="1"/><col min="10" max="10" width="18" customWidth="1"/><col min="11" max="11" width="30" customWidth="1"/><col min="12" max="12" width="19" customWidth="1"/><col min="13" max="13" width="25" customWidth="1"/><col min="14" max="15" width="25" customWidth="1"/></cols><sheetData>' . implode('', $summaryRows) . '</sheetData><mergeCells count="'.$mergeCount.'"><mergeCell ref="A1:F1"/><mergeCell ref="A4:F4"/><mergeCell ref="A8:F8"/><mergeCell ref="A15:F15"/><mergeCell ref="A20:F20"/><mergeCell ref="A21:F21"/><mergeCell ref="A23:O23"/>'.$extraMerge.'</mergeCells></worksheet>';
 
 $content = xlsx_package($sheet);
 $safeName = trim((string) preg_replace('/[^a-z0-9_-]+/i', '_', (string) $worker['full_name']), '_');

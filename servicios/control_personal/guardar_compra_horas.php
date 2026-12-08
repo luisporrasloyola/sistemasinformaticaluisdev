@@ -16,6 +16,7 @@ $purchaseIdRaw = trim((string) ($_POST['purchase_id'] ?? ''));
 $purchaseId = $purchaseIdRaw === '' ? null : filter_var($purchaseIdRaw, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 $action = (string) ($_POST['action'] ?? 'save');
 $purchaseDate = (string) ($_POST['purchase_date'] ?? '');
+$purchaseEnd = trim((string) ($_POST['purchase_end_date'] ?? ''));
 $quantityText = trim((string) ($_POST['quantity_decimal'] ?? ($_POST['hours_decimal'] ?? '')));
 $purchaseUnit = (string) ($_POST['purchase_unit'] ?? 'hour');
 $rateText = trim((string) ($_POST['hourly_rate'] ?? ''));
@@ -29,6 +30,14 @@ if ($action === 'save') {
         || !$parsedPurchaseDate || $parsedPurchaseDate->format('Y-m-d') !== $purchaseDate
         || substr($purchaseDate, 0, 7) !== $reportMonth) {
         json_response(['ok' => false, 'message' => 'Seleccione una fecha válida dentro del mes del reporte. Puede programar una fecha futura.'], 422);
+    }
+    if ($purchaseUnit === 'day') {
+        if (!attendance_report_valid_period($purchaseDate, $purchaseEnd)) {
+            json_response(['ok'=>false,'message'=>'Seleccione un rango válido de hasta 366 días.'],422);
+        }
+        $quantityText = (string)attendance_purchase_range_days($purchaseDate, $purchaseEnd);
+    } else {
+        $purchaseEnd = '';
     }
     if (!in_array($purchaseUnit, ['hour', 'day'], true)
         || !preg_match('/^\d{1,4}(?:\.\d{1,2})?$/', $quantityText) || (float) $quantityText <= 0
@@ -49,6 +58,7 @@ if ($action === 'save' && ($purchasedMinutes < 1 || $totalCents < 1 || $totalCen
 $pdo = db();
 try {
     $daysSchemaAvailable = attendance_report_hour_purchase_days_available();
+    if ($action === 'save' && $purchaseUnit === 'day' && !attendance_purchase_ranges_available()) throw new DomainException('Ejecute database/attendance_hour_purchase_ranges.sql para habilitar rangos.');
     if ($action === 'save' && $purchaseUnit === 'day' && !$daysSchemaAvailable) {
         throw new DomainException('Ejecute primero database/attendance_hour_purchases_days.sql para registrar compras por días.');
     }
@@ -58,7 +68,7 @@ try {
     if (!$workerStmt->fetchColumn()) throw new DomainException('El trabajador no existe.');
     $existing = null;
     if ($purchaseId) {
-        $existingStmt = $pdo->prepare('SELECT id, purchase_date, purchased_minutes FROM attendance_hour_purchases WHERE id = ? AND worker_id = ? FOR UPDATE');
+        $existingStmt = $pdo->prepare('SELECT id, purchase_date, purchased_minutes' . (attendance_purchase_ranges_available() ? ', purchase_end_date' : '') . ' FROM attendance_hour_purchases WHERE id = ? AND worker_id = ? FOR UPDATE');
         $existingStmt->execute([$purchaseId, $workerId]);
         $existing = $existingStmt->fetch(PDO::FETCH_ASSOC);
         if (!$existing || substr((string) $existing['purchase_date'], 0, 7) !== $reportMonth) {
@@ -66,6 +76,10 @@ try {
         }
     }
     attendance_report_assert_editable((int) $workerId, $reportMonth . '-01', $pdo, true);
+    $oldEnd = (string)($existing['purchase_end_date'] ?? $existing['purchase_date'] ?? $purchaseDate);
+    $affectedStart = $existing ? min((string)$existing['purchase_date'], $action === 'save' ? $purchaseDate : (string)$existing['purchase_date']) : $purchaseDate;
+    $affectedEnd = max($oldEnd, $action === 'save' && $purchaseEnd !== '' ? $purchaseEnd : $affectedStart);
+    attendance_report_assert_range_editable((int)$workerId,$affectedStart,$affectedEnd,$pdo,true);
     $laterClosedStmt = $pdo->prepare('SELECT 1 FROM attendance_report_month_closures WHERE worker_id = ? AND report_month > ? AND admin_closed_at IS NOT NULL AND staff_closed_at IS NOT NULL LIMIT 1');
     $laterClosedStmt->execute([$workerId, $reportMonth]);
     if ($laterClosedStmt->fetchColumn()) throw new DomainException('Hay un reporte posterior cerrado. No se puede cambiar su saldo de horas.');
@@ -93,6 +107,11 @@ try {
     } else {
         $stmt = $pdo->prepare('INSERT INTO attendance_hour_purchases (purchase_date, hours_decimal, hourly_rate, total_amount, purchased_minutes, worker_id, registered_by_user_id) VALUES (?, ?, ?, ?, ?, ?, ?)');
         $stmt->execute(array_merge($legacyValues, [$workerId, (int) (current_user()['id'] ?? 0) ?: null]));
+    }
+    if (attendance_purchase_ranges_available()) {
+        $savedId = $existing ? (int)$purchaseId : (int)$pdo->lastInsertId();
+        $rangeStmt=$pdo->prepare('UPDATE attendance_hour_purchases SET purchase_end_date=? WHERE id=? AND worker_id=?');
+        $rangeStmt->execute([$purchaseEnd !== '' ? $purchaseEnd : null,$savedId,$workerId]);
     }
     $pdo->commit();
     json_response(['ok' => true, 'message' => $existing ? 'Compra de horas actualizada.' : 'Compra de horas registrada.']);

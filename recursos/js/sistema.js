@@ -35,6 +35,9 @@ if (attendanceBuyHoursForm) {
     const quantityLabel = document.getElementById('attendancePurchaseQuantityLabel');
     const rateLabel = document.getElementById('attendancePurchaseRateLabel');
     const unitHint = document.getElementById('attendancePurchaseUnitHint');
+    const startInput = document.getElementById('attendancePurchaseDate');
+    const endInput = document.getElementById('attendancePurchaseEnd');
+    const endWrap = document.getElementById('attendancePurchaseEndWrap');
     const impact = document.getElementById('attendancePurchaseImpact');
     const currentMinutes = Number(document.getElementById('attendancePurchaseCurrentMinutes')?.value || 0);
     let editingPurchase = false;
@@ -45,6 +48,16 @@ if (attendanceBuyHoursForm) {
     };
     const updateUnitLabels = () => {
         const days = unitInput.value === 'day';
+        document.getElementById('attendancePurchaseDateLabel').textContent = days ? 'Fecha de inicio' : 'Fecha de compra o programación';
+        endWrap.classList.toggle('d-none', !days);
+        endInput.disabled = !days;
+        endInput.required = days;
+        quantityInput.readOnly = days;
+        if (days) {
+            endInput.min = startInput.value;
+            const start = Date.parse(`${startInput.value}T00:00:00Z`), end = Date.parse(`${endInput.value}T00:00:00Z`);
+            quantityInput.value = Number.isFinite(start) && Number.isFinite(end) && end >= start ? String(Math.floor((end-start)/86400000)+1) : '';
+        }
         quantityLabel.textContent = days ? 'Días' : 'Horas (decimal)';
         rateLabel.textContent = days ? 'Precio por día (S/)' : 'Precio por hora (S/)';
         quantityInput.placeholder = days ? '7' : '22.27';
@@ -54,7 +67,7 @@ if (attendanceBuyHoursForm) {
     const updateTotal = () => {
         const isDayPurchase = unitInput.value === 'day';
         unitHint.textContent = isDayPurchase
-            ? 'Cada día equivale a 8 h 30 min. Esta compra descontará el saldo en horas y su equivalente en días.'
+            ? 'Se cuentan todos los días del rango, incluidos sus extremos. Cada día equivale a 8 h 30 min. La compra se aplica en la fecha de inicio.'
             : 'Esta compra descontará el saldo en horas y actualizará su equivalente en días.';
         const quantityHundredths = Math.round(Number(quantityInput.value) * 100);
         const rateCents = Math.round(Number(rateInput.value) * 100);
@@ -79,6 +92,7 @@ if (attendanceBuyHoursForm) {
     rateInput.addEventListener('input', updateTotal);
     rateInput.addEventListener('change', updateTotal);
     unitInput.addEventListener('change', () => { updateUnitLabels(); updateTotal(); });
+    [startInput,endInput].forEach(input=>input.addEventListener('change',()=>{ updateUnitLabels(); updateTotal(); }));
     purchaseModal.addEventListener('show.bs.modal', (event) => {
         attendanceBuyHoursForm.reset();
         const edit = event.relatedTarget?.closest('.edit-hour-purchase');
@@ -89,6 +103,7 @@ if (attendanceBuyHoursForm) {
             editingPurchase = true;
             attendanceBuyHoursForm.elements.purchase_id.value = edit.dataset.id;
             attendanceBuyHoursForm.elements.purchase_date.value = edit.dataset.date;
+            endInput.value = edit.dataset.end || '';
             unitInput.value = edit.dataset.unit || 'hour';
             quantityInput.value = edit.dataset.quantity || edit.dataset.hours;
             rateInput.value = edit.dataset.rate;
@@ -393,6 +408,40 @@ if (workedDoubleToolbar) {
             window.location.reload();
         } catch (error) {
             Swal.fire('Atención', error.message || 'No se pudo guardar la duplicación.', 'warning');
+            refresh();
+        }
+    });
+}
+
+const hourAdjustmentToolbar = document.getElementById('reportHourAdjustmentToolbar');
+if (hourAdjustmentToolbar) {
+    const checks = [...document.querySelectorAll('.hour-adjustment-day')];
+    const button = document.getElementById('saveHourAdjustment');
+    const status = document.getElementById('hourAdjustmentStatus');
+    const pending = () => checks.filter(check => check.checked !== (check.dataset.saved === '1'));
+    const refresh = () => {
+        const count = pending().length;
+        button.disabled = count === 0;
+        status.textContent = count ? `${count} fecha(s) pendiente(s) de guardar.` : 'Marque las fechas a las que desea agregar una hora.';
+    };
+    checks.forEach(check => check.addEventListener('change', refresh));
+    refresh();
+    button.addEventListener('click', async () => {
+        const changes = pending().map(check => ({date: check.value, enabled: check.checked}));
+        if (!changes.length) return;
+        const body = new FormData();
+        body.append('csrf_token', csrf);
+        body.append('worker_id', hourAdjustmentToolbar.dataset.workerId);
+        body.append('month', hourAdjustmentToolbar.dataset.month);
+        body.append('changes', JSON.stringify(changes));
+        button.disabled = true;
+        try {
+            const response = await fetch(`${BASE_URL}/servicios/control_personal/guardar_ajuste_horas_trabajadas.php`, {method: 'POST', body});
+            const result = await response.json();
+            if (!response.ok || !result.ok) throw new Error(result.message || 'No se pudo guardar el ajuste.');
+            window.location.reload();
+        } catch (error) {
+            Swal.fire('Atención', error.message || 'No se pudo guardar el ajuste.', 'warning');
             refresh();
         }
     });
@@ -1285,6 +1334,7 @@ function initAttendanceMatrixDetail() {
         if (!modalNode || !list) return;
         let pairs = [];
         try { pairs = JSON.parse(cell.dataset.segmentPairs || '[]'); } catch (_) { return; }
+        modalNode.dataset.columns = String(Math.max(1, Math.min(pairs.length, 3)));
         const context = document.getElementById('attendanceSegmentsContext');
         context.textContent = `${cell.dataset.worker} · ${cell.dataset.date} · ${pairs.length} tramo(s)`;
         const hoursLabel = (value) => {

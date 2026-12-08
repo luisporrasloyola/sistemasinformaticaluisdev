@@ -58,6 +58,11 @@ try {
         'Las entradas y salidas deben conservar el mismo orden de tramo.');
     $check($dec['worked_minutes'] === 540 && array_sum(array_column($dec['mark_pairs'], 'net_minutes_on_date')) === 540,
         'Diciembre: 10 h brutas hasta medianoche menos una hora de almuerzo.');
+    $check($dec['elapsed_minutes'] === 600 && $jan['elapsed_minutes'] === 300,
+        'El tiempo bruto corresponde a los tramos de cada fecha antes del almuerzo.');
+    $check(array_column($dec['mark_pairs'], 'gross_minutes_on_date') === [180, 180, 240]
+        && $jan['mark_pairs'][0]['gross_minutes_on_date'] === 300,
+        'Cada tramo muestra su duración bruta correspondiente a cada fecha.');
     $check(count($jan['mark_pairs']) === 1 && $jan['mark_pairs'][0]['starts_previous_day']
         && $jan['worked_minutes'] === 300 && $jan['mark_pairs'][0]['net_minutes_on_date'] === 300,
         'Enero: 5 h brutas sin descuento al no alcanzar el umbral diario.');

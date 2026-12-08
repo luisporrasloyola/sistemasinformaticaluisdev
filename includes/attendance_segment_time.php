@@ -216,6 +216,7 @@ function attendance_segment_pairs_by_day(array $segments, array $dailyTotals): a
                 'exit_location_id' => 0,
                 'work_date' => $date,
                 'schedule_id' => (int) $segment['schedule_id'],
+                'gross_minutes_on_date' => null,
                 'net_minutes_on_date' => null,
             ];
             continue;
@@ -245,6 +246,7 @@ function attendance_segment_pairs_by_day(array $segments, array $dailyTotals): a
                 'exit_location_id' => (int) ($segment['exit_location_id'] ?? 0),
                 'work_date' => (string) $segment['work_date'],
                 'schedule_id' => (int) $segment['schedule_id'],
+                'gross_minutes_on_date' => intdiv($end - $cursor, 60),
                 'net_minutes_on_date' => $net,
             ];
             $cursor = $end;
