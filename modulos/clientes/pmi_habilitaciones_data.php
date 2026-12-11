@@ -4,6 +4,7 @@ $habilitationSearch = trim((string) ($_GET['habilitacion_buscar'] ?? ''));
 $habilitationSearch = function_exists('mb_substr') ? mb_substr($habilitationSearch, 0, 100) : substr($habilitationSearch, 0, 100);
 $habilitationPage = max(1, (int) ($_GET['habilitacion_pagina'] ?? 1));
 $habilitationArea = ($_GET['habilitacion_area'] ?? 'personal') === 'equipo' ? 'equipo' : 'personal';
+$habilitationOrder = ($_GET['habilitacion_orden'] ?? 'alfabetico') === 'recientes' ? 'recientes' : 'alfabetico';
 $habilitationPageSize = 5;
 $habilitationTotal = 0;
 $habilitationPages = 1;
@@ -29,6 +30,15 @@ if ($clientId) {
         if (!isset($allCards[$key])) $allCards[$key] = ['is_group' => $isGroup, 'title' => $title, 'members' => []];
         $allCards[$key]['members'][] = $row;
     }
+    foreach ($allCards as &$card) {
+        if (!$card['is_group']) continue;
+        usort($card['members'], static function (array $a, array $b) use ($habilitationOrder): int {
+            if ($habilitationOrder === 'recientes') return (int) $b['id'] <=> (int) $a['id'];
+            return strnatcasecmp(mb_strtolower((string) $a['subject_name'], 'UTF-8'), mb_strtolower((string) $b['subject_name'], 'UTF-8'))
+                ?: ((int) $b['id'] <=> (int) $a['id']);
+        });
+    }
+    unset($card);
     if ($habilitationSearch !== '') {
         $needle = mb_strtolower($habilitationSearch);
         $allCards = array_filter($allCards, static function (array $card) use ($needle): bool {
@@ -39,6 +49,12 @@ if ($clientId) {
             return false;
         });
     }
+    uasort($allCards, static function (array $a, array $b) use ($habilitationOrder): int {
+        $firstId = static fn(array $card): int => min(array_map('intval', array_column($card['members'], 'id')));
+        if ($habilitationOrder === 'recientes') return $firstId($b) <=> $firstId($a);
+        $name = static fn(array $card): string => mb_strtolower(trim((string) ($card['is_group'] ? $card['title'] : $card['members'][0]['subject_name'])), 'UTF-8');
+        return strnatcasecmp($name($a), $name($b)) ?: ($firstId($b) <=> $firstId($a));
+    });
     $habilitationTotal = count($allCards);
     $habilitationPages = max(1, (int) ceil($habilitationTotal / $habilitationPageSize));
     $habilitationPage = min($habilitationPage, $habilitationPages);

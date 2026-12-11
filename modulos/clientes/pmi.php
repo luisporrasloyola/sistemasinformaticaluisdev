@@ -245,6 +245,10 @@ require __DIR__ . '/../../includes/header.php';
 .habilitation-area-chip:hover{background:#eaf2ff;color:#17458e}
 .habilitation-area-chip.is-active{border-color:#176aaf;background:#2264cf;color:#fff;box-shadow:0 2px 6px rgba(34,100,207,.2)}
 .habilitation-area-chip:focus-visible{outline:2px solid #17458e;outline-offset:2px}
+.habilitation-order-button{background:#f3e8ff;border:1px solid #c4a7ed;color:#60329a;font-weight:700}
+.habilitation-order-button:hover{background:#e8d5fa;border-color:#a579d4;color:#4e237f}
+.habilitation-order-button.is-active,.habilitation-order-button.is-active:hover{background:#7540a8;border-color:#7540a8;color:#fff}
+.habilitation-order-button:focus-visible{outline:2px solid #7540a8;outline-offset:2px}
 .habilitation-search button{display:grid;place-items:center;flex:0 0 29px;width:29px;height:25px;padding:0;border:0;background:#eaf2ff;color:#3265ad}
 .habilitation-search button:hover{color:#194da0;background:#dceaff}
 .habilitation-search button:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
