@@ -106,15 +106,19 @@ try {
             if ($dates['end_date'] < $dates['start_date']) { throw new DomainException('La fecha de fin debe ser posterior al inicio.'); }
         }
         db()->beginTransaction();
+        if ($area === 'equipo') {
+            $existingEquipment = db()->prepare("SELECT id FROM client_pmi_habilitations WHERE client_id = ? AND project_id = ? AND area = 'equipo' AND subject_id = ? AND id <> ? LIMIT 1 FOR UPDATE");
+            $existingEquipment->execute([$clientId, $projectId, $subjectId, $id]);
+            if ($existingEquipment->fetchColumn()) throw new DomainException('Ya existe una habilitación para este equipo.');
+        }
         if ($isGroup && !$id) {
-            $existingStmt = db()->prepare("SELECT subject_id FROM client_pmi_habilitations WHERE client_id = ? AND project_id = ? AND area = 'personal' AND subject_id IN ($placeholders)");
-            $existingStmt->execute(array_merge([$clientId, $projectId], $memberIds));
-            $existingIds = array_fill_keys(array_map('intval', $existingStmt->fetchAll(PDO::FETCH_COLUMN)), true);
+            $titleCheck = db()->prepare("SELECT 1 FROM client_pmi_habilitations WHERE client_id = ? AND project_id = ? AND area = 'personal' AND habilitation_type = 'grupal' AND group_title = ? LIMIT 1");
+            $titleCheck->execute([$clientId, $projectId, $groupTitle]);
+            if ($titleCheck->fetchColumn()) throw new DomainException('Ya existe una habilitación grupal con ese título. Use un título distinto para la renovación.');
             $insert = db()->prepare('INSERT INTO client_pmi_habilitations (client_id, project_id, area, subject_id, habilitation_type, group_title, has_pass, has_validity, registration_date, start_date, end_date, registered_by_user_id) VALUES (:client_id, :project_id, :area, :subject_id, :habilitation_type, :group_title, :has_pass, :has_validity, :registration_date, :start_date, :end_date, :user_id)');
             $insertPosition = db()->prepare('INSERT INTO client_pmi_habilitation_positions (habilitation_id, position_id) VALUES (?, ?)');
             $created = 0;
             foreach ($memberIds as $memberId) {
-                if (isset($existingIds[$memberId])) { continue; }
                 $insert->execute($dates + ['client_id' => $clientId, 'project_id' => $projectId, 'area' => 'personal', 'subject_id' => $memberId, 'habilitation_type' => 'grupal', 'group_title' => $groupTitle, 'has_pass' => (int) $hasPass, 'has_validity' => (int) $hasValidity, 'user_id' => (int) ($_SESSION['user']['id'] ?? 0) ?: null]);
                 $habilitationId = (int) db()->lastInsertId();
                 foreach ($memberPositions[$memberId] as $positionId) { $insertPosition->execute([$habilitationId, $positionId]); }
@@ -137,9 +141,6 @@ try {
                 $oldMembers[(int) $member['subject_id']] = (int) $member['id'];
                 if ($member['pass_file_path']) $sharedPass = $member['pass_file_path'];
             }
-            $other = db()->prepare("SELECT subject_id FROM client_pmi_habilitations WHERE client_id = ? AND project_id = ? AND area = 'personal' AND subject_id IN ($placeholders) AND (habilitation_type <> 'grupal' OR group_title IS NULL OR group_title <> ?) FOR UPDATE");
-            $other->execute(array_merge([$clientId, $projectId], $memberIds, [$oldTitle]));
-            if ($other->fetchColumn()) { throw new DomainException('Un integrante ya pertenece a otra habilitación.'); }
             $renameConflict = db()->prepare("SELECT 1 FROM client_pmi_habilitations WHERE client_id = ? AND project_id = ? AND area = 'personal' AND habilitation_type = 'grupal' AND group_title = ? AND group_title <> ? LIMIT 1");
             $renameConflict->execute([$clientId, $projectId, $groupTitle, $oldTitle]);
             if ($renameConflict->fetchColumn()) { throw new DomainException('Ya existe otra habilitación grupal con ese título.'); }

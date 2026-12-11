@@ -38,6 +38,7 @@ require __DIR__ . '/../../includes/header.php';
         <div class="pmi-worker-filter-field">
             <label class="form-label" for="pmiCompanyFilter">Empresa</label>
             <select class="form-select" id="pmiCompanyFilter" <?= $personalView ? 'disabled' : '' ?>>
+                <?php if (!$personalView): ?><option value="todos">Todos</option><?php endif; ?>
                 <?php foreach ($pmiCompanies as $company): ?><option value="<?= (int) $company['id'] ?>" <?= $pmiCompanyId === (int) $company['id'] ? 'selected' : '' ?>><?= e($company['name']) ?></option><?php endforeach; ?>
             </select>
         </div>
@@ -166,10 +167,24 @@ require __DIR__ . '/../../includes/header.php';
                         <label class="form-label">Requisito</label>
                         <div class="input-group">
                             <select class="form-select" name="requirement_id" id="requirementSelect" required></select>
+                        </div>
+                        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                            <div class="d-flex">
                             <?php if (current_user_can_manage_scope('requisitos.pmi_individual')): ?>
                                 <button class="btn btn-outline-primary" type="button" id="newCatalogRequirementBtn" title="Agregar requisito"><i class="fa-solid fa-plus"></i></button>
+                                <button class="btn btn-outline-secondary" type="button" id="editCatalogRequirementBtn" title="Editar nombre del requisito seleccionado" aria-label="Editar nombre del requisito seleccionado"><i class="fa-solid fa-pen"></i></button>
                                 <button class="btn btn-outline-danger" type="button" id="deleteCatalogRequirementBtn" title="Eliminar requisito"><i class="fa-solid fa-trash"></i></button>
                             <?php endif; ?>
+                            </div>
+                            <div id="requirementValidityPresets" class="position-relative" style="top: 13px" role="group" aria-label="Calcular fecha de fin">
+                                <div class="d-flex flex-wrap gap-2">
+                                    <button class="btn btn-sm btn-outline-primary" type="button" data-preset="month" aria-pressed="false">Fin de mes</button>
+                                    <button class="btn btn-sm btn-outline-primary" type="button" data-preset="year" aria-pressed="false">Fin de año</button>
+                                    <button class="btn btn-sm btn-outline-primary" type="button" data-preset="6months" aria-pressed="false">6 meses</button>
+                                    <button class="btn btn-sm btn-outline-primary" type="button" data-preset="1year" aria-pressed="false">1 año</button>
+                                    <button class="btn btn-sm btn-outline-primary" type="button" data-preset="2years" aria-pressed="false">2 años</button>
+                                </div>
+                            </div>
                         </div>
                     </div>
                     <div class="col-md-4">

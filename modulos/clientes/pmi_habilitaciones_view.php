@@ -10,7 +10,22 @@
             <?php if (!$habilitationCards): ?><p class="text-muted small mb-1"><?= $habilitationSearch !== '' ? 'No se encontraron habilitaciones en esta área con esa búsqueda.' : 'Aún no hay habilitaciones en esta área para este cliente.' ?></p><?php endif; ?>
             <?php foreach ($habilitationCards as $habilitationIndex => $card): ?>
             <?php if ($card['is_group']): $groupLead = $card['members'][0]; foreach ($card['members'] as $candidate) { if ((int) $candidate['has_pass'] === 1) $groupLead = $candidate; if ((int) $candidate['has_pass'] === 1 && !empty($candidate['pass_file_path'])) { $groupLead = $candidate; break; } } $groupHasPassFile = !empty($groupLead['pass_file_path']); $groupMemberPositions = []; foreach ($card['members'] as $member) { $groupMemberPositions[(int) $member['subject_id']] = array_map('intval', array_column($member['positions'] ?? [], 'id')); } $groupEditRecord = ['id'=>$groupLead['id'],'area'=>'personal','subject_id'=>$groupLead['subject_id'],'subject_name'=>$groupLead['subject_name'],'subject_detail'=>$groupLead['subject_detail'],'habilitation_type'=>'grupal','group_title'=>$card['title'],'has_pass'=>$groupLead['has_pass'],'has_validity'=>$groupLead['has_validity'],'member_positions'=>$groupMemberPositions,'registration_date'=>$groupLead['registration_date'],'start_date'=>$groupLead['start_date'],'end_date'=>$groupLead['end_date']]; ?>
-            <div class="habilitation-group-card border rounded-3 mb-3 overflow-hidden">
+            <?php
+            $groupComplete = $groupHasPassFile && !empty($card['members']);
+            foreach ($card['members'] as $member) {
+                $positions = $member['positions'] ?? [];
+                $progressByPosition = $member['progress_by_position'] ?? [];
+                if (!$positions) { $groupComplete = false; break; }
+                foreach ($positions as $position) {
+                    $progress = $progressByPosition[(int) $position['id']] ?? null;
+                    if (!$progress || (int) $progress['total'] <= 0 || (int) $progress['complete'] < (int) $progress['total']) {
+                        $groupComplete = false;
+                        break 2;
+                    }
+                }
+            }
+            ?>
+            <div class="habilitation-group-card border rounded-3 mb-3 overflow-hidden <?= $groupComplete ? 'habilitation-group-complete' : '' ?>">
                 <div class="habilitation-group-header d-flex align-items-center justify-content-between flex-wrap gap-2 p-3">
                     <div><span class="badge text-bg-primary me-2">GRUPAL</span><strong><?= e($card['title']) ?></strong><small class="text-muted ms-2"><?= count($card['members']) ?> integrante<?= count($card['members']) === 1 ? '' : 's' ?></small><div class="habilitation-group-names"><?= e(implode(' · ', array_column($card['members'], 'subject_name'))) ?></div></div>
                     <div class="d-flex align-items-center gap-2 flex-wrap">
@@ -25,7 +40,16 @@
                 <div class="habilitation-group-members" id="habilitationGroup<?= (int) $groupLead['id'] ?>" hidden>
             <?php endif; ?>
             <?php foreach ($card['members'] as $h): ?>
-            <div class="border rounded-3 mb-3 overflow-hidden habilitation-card habilitation-card-tone-<?= $habilitationIndex % 4 ?> <?= $card['is_group'] ? 'habilitation-group-member' : '' ?>" data-search="<?= e($h['subject_name'] . ' ' . $h['subject_detail'] . ' ' . ($h['area'] === 'personal' ? 'personal' : 'equipo')) ?>">
+            <?php
+            $individualComplete = !$card['is_group'] && $h['area'] === 'personal' && (int) $h['has_pass'] === 1 && !empty($h['pass_file_path']) && !empty($h['positions']);
+            if ($individualComplete) {
+                foreach ($h['positions'] as $position) {
+                    $progress = $h['progress_by_position'][(int) $position['id']] ?? null;
+                    if (!$progress || (int) $progress['total'] <= 0 || (int) $progress['complete'] < (int) $progress['total']) { $individualComplete = false; break; }
+                }
+            }
+            ?>
+            <div class="border rounded-3 mb-3 overflow-hidden habilitation-card habilitation-card-tone-<?= $habilitationIndex % 4 ?> <?= $card['is_group'] ? 'habilitation-group-member' : '' ?> <?= $individualComplete ? 'habilitation-individual-complete' : '' ?>" data-search="<?= e($h['subject_name'] . ' ' . $h['subject_detail'] . ' ' . ($h['area'] === 'personal' ? 'personal' : 'equipo')) ?>">
                 <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 p-3 habilitation-card-header">
                     <div><span class="badge text-bg-success me-2"><?= $h['area'] === 'personal' ? 'PERSONAL' : 'EQUIPO' ?></span><?php if ($h['area'] === 'personal' && $h['habilitation_type'] === 'grupal'): ?><span class="badge text-bg-primary me-2">GRUPAL</span><?php endif; ?><strong><?= e($h['subject_name']) ?></strong><small class="text-muted ms-2"><?= e($h['subject_detail']) ?></small></div>
                     <div class="d-flex gap-1"><button class="btn btn-sm btn-outline-primary habilitation-toggle" type="button" aria-expanded="false" aria-controls="habilitationRecords<?= (int) $h['id'] ?>" aria-label="Mostrar registros de <?= e($h['subject_name']) ?>" title="Mostrar registros"><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></button><button class="btn btn-sm btn-outline-primary edit-habilitation" type="button" data-record="<?= e(json_encode(['id'=>$h['id'],'area'=>$h['area'],'subject_id'=>$h['subject_id'],'subject_name'=>$h['subject_name'],'subject_detail'=>$h['subject_detail'],'habilitation_type'=>$h['habilitation_type'],'group_title'=>$h['group_title'],'has_pass'=>$h['has_pass'],'has_validity'=>$h['has_validity'],'position_ids'=>array_map('intval', array_column($h['positions'] ?? [], 'id')),'registration_date'=>$h['registration_date'],'start_date'=>$h['start_date'],'end_date'=>$h['end_date']], JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_HEX_TAG)) ?>" title="Editar habilitación"><i class="fa-solid fa-pen"></i></button><form method="post" action="<?= APP_URL ?>/modulos/clientes/pmi_habilitaciones_guardar.php" class="delete-habilitation"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="client_id" value="<?= $clientId ?>"><input type="hidden" name="id" value="<?= (int)$h['id'] ?>"><input type="hidden" name="habilitacion_area" value="<?= e($habilitationArea) ?>"><input type="hidden" name="action" value="delete"><button class="btn btn-sm btn-outline-danger" title="Eliminar habilitación"><i class="fa-solid fa-trash"></i></button></form></div>

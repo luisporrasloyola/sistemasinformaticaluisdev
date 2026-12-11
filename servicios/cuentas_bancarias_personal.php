@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/security.php';
 require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/../includes/worker_bank_wallets.php';
 require_module_access('control_personal.personal');
 require_role('Administrador');
 
@@ -45,6 +46,11 @@ try {
     $accountNumber = trim((string) ($_POST['account_number'] ?? ''));
     $currency = (string) ($_POST['currency'] ?? '');
     $cci = trim((string) ($_POST['cci'] ?? ''));
+    $wallets = worker_wallets_normalize((string) ($_POST['wallets'] ?? '[]'));
+    $walletStorageReady = true;
+    try { db()->query('SELECT wallets_json FROM worker_bank_accounts LIMIT 0'); } catch (PDOException $e) { $walletStorageReady = false; }
+    if ($wallets && !$walletStorageReady) json_response(['ok' => false, 'message' => 'Instale la actualización de billeteras digitales.'], 422);
+    $walletJson = json_encode($wallets, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
     if (!$bankId || $bankId < 1 || $accountNumber === '' || $cci === '' || !in_array($currency, ['PEN', 'USD'], true)) {
         json_response(['ok' => false, 'message' => 'Revise los datos de la cuenta bancaria.'], 400);
     }
@@ -63,8 +69,10 @@ try {
     }
 
     if ($accountId > 0) {
-        $update = db()->prepare('UPDATE worker_bank_accounts SET bank_id = :bank_id, account_number = :account_number, currency = :currency, cci = :cci WHERE id = :id AND worker_id = :worker_id');
-        $update->execute(['bank_id' => $bankId, 'account_number' => $accountNumber, 'currency' => $currency, 'cci' => $cci, 'id' => $accountId, 'worker_id' => $workerId]);
+        $update = db()->prepare('UPDATE worker_bank_accounts SET bank_id = :bank_id, account_number = :account_number, currency = :currency, cci = :cci' . ($walletStorageReady ? ', wallets_json = :wallets_json' : '') . ' WHERE id = :id AND worker_id = :worker_id');
+        $params = ['bank_id' => $bankId, 'account_number' => $accountNumber, 'currency' => $currency, 'cci' => $cci, 'id' => $accountId, 'worker_id' => $workerId];
+        if ($walletStorageReady) $params['wallets_json'] = $walletJson;
+        $update->execute($params);
         $exists = db()->prepare('SELECT 1 FROM worker_bank_accounts WHERE id = :id AND worker_id = :worker_id');
         $exists->execute(['id' => $accountId, 'worker_id' => $workerId]);
         if (!$exists->fetchColumn()) {
@@ -76,12 +84,16 @@ try {
         if ((int) $count->fetchColumn() >= 20) {
             json_response(['ok' => false, 'message' => 'Puede registrar hasta 20 cuentas bancarias por trabajador.'], 400);
         }
-        $insert = db()->prepare('INSERT INTO worker_bank_accounts (worker_id, bank_id, account_number, currency, cci) VALUES (:worker_id, :bank_id, :account_number, :currency, :cci)');
-        $insert->execute(['worker_id' => $workerId, 'bank_id' => $bankId, 'account_number' => $accountNumber, 'currency' => $currency, 'cci' => $cci]);
+        $insert = db()->prepare('INSERT INTO worker_bank_accounts (worker_id, bank_id, account_number, currency, cci' . ($walletStorageReady ? ', wallets_json' : '') . ') VALUES (:worker_id, :bank_id, :account_number, :currency, :cci' . ($walletStorageReady ? ', :wallets_json' : '') . ')');
+        $params = ['worker_id' => $workerId, 'bank_id' => $bankId, 'account_number' => $accountNumber, 'currency' => $currency, 'cci' => $cci];
+        if ($walletStorageReady) $params['wallets_json'] = $walletJson;
+        $insert->execute($params);
         $accountId = (int) db()->lastInsertId();
     }
 
     json_response(['ok' => true, 'id' => $accountId, 'bank_name' => $bankName]);
+} catch (DomainException|JsonException $e) {
+    json_response(['ok' => false, 'message' => 'Revise los datos de las billeteras digitales.'], 422);
 } catch (Throwable $e) {
     json_response(['ok' => false, 'message' => 'No se pudo guardar la cuenta bancaria. Intente nuevamente.'], 500);
 }

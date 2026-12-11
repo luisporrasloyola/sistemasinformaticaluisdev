@@ -184,6 +184,10 @@ require __DIR__ . '/../../includes/header.php';
 .habilitation-card-header{background:var(--habilitation-header)}
 .habilitation-group-card{border-color:#d9d2f0!important;background:#fff;box-shadow:0 3px 12px rgba(66,45,112,.06)}
 .habilitation-group-header{background:#eeeaff;color:#30234f}
+.habilitation-group-complete{border-color:#72bb92!important}
+.habilitation-group-complete .habilitation-group-header{background:#bcebcf;color:#14532d}
+.habilitation-card.habilitation-individual-complete{--habilitation-header:#bcebcf;--habilitation-border:#72bb92;border-color:#72bb92!important}
+.habilitation-individual-complete .habilitation-card-header{color:#14532d}
 .habilitation-group-header strong{font-size:.9rem}
 .habilitation-group-names{margin-top:5px;color:#625979;font-size:.76rem;line-height:1.35}
 .habilitation-group-members{padding:8px 12px 2px;background:#faf9ff}

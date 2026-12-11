@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../../includes/security.php';
 require_once __DIR__ . '/../../includes/upload.php';
 require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../includes/worker_bank_wallets.php';
 require_role('Administrador');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -73,11 +74,15 @@ try {
         throw new DomainException('La lista de cuentas bancarias no es válida.');
     }
     $bankStorageReady = true;
+    $walletStorageReady = true;
     try {
         db()->query('SELECT 1 FROM worker_bank_accounts LIMIT 0');
         db()->query('SELECT 1 FROM worker_bank_catalog LIMIT 0');
     } catch (PDOException $e) {
         $bankStorageReady = false;
+    }
+    if ($bankStorageReady) {
+        try { db()->query('SELECT wallets_json FROM worker_bank_accounts LIMIT 0'); } catch (PDOException $e) { $walletStorageReady = false; }
     }
     if (!$bankStorageReady && $bankAccounts) {
         throw new DomainException('La base de datos aún no tiene las tablas de cuentas bancarias.');
@@ -106,7 +111,11 @@ try {
             throw new DomainException('La misma cuenta bancaria está repetida.');
         }
         $accountKeys[$key] = true;
-        $normalizedAccounts[] = ['bank_id' => $bankId, 'account_number' => $accountNumber, 'currency' => $currency, 'cci' => $cci];
+        $wallets = worker_wallets_normalize($account['wallets'] ?? []);
+        if ($wallets && !$walletStorageReady) throw new DomainException('Instale la tabla de billeteras digitales antes de guardar.');
+        $normalized = ['bank_id' => $bankId, 'account_number' => $accountNumber, 'currency' => $currency, 'cci' => $cci];
+        if ($walletStorageReady) $normalized['wallets_json'] = json_encode($wallets, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $normalizedAccounts[] = $normalized;
     }
     $companyId = resolve_catalog_id('companies', $companyInput);
     $photo = upload_file($_FILES['photo'] ?? [], 'fotos', ['image/jpeg','image/png','image/webp']);
@@ -203,7 +212,7 @@ try {
 
     if ($bankStorageReady) {
         db()->prepare('DELETE FROM worker_bank_accounts WHERE worker_id = :id')->execute(['id' => $id]);
-        $insertBankAccount = db()->prepare('INSERT INTO worker_bank_accounts (worker_id, bank_id, account_number, currency, cci) VALUES (:worker_id, :bank_id, :account_number, :currency, :cci)');
+        $insertBankAccount = db()->prepare('INSERT INTO worker_bank_accounts (worker_id, bank_id, account_number, currency, cci' . ($walletStorageReady ? ', wallets_json' : '') . ') VALUES (:worker_id, :bank_id, :account_number, :currency, :cci' . ($walletStorageReady ? ', :wallets_json' : '') . ')');
         foreach ($normalizedAccounts as $account) {
             $insertBankAccount->execute(['worker_id' => $id] + $account);
         }

@@ -2750,6 +2750,44 @@ function initRequirementsModule() {
         document.querySelectorAll('.requirement-download-check').forEach((input) => { input.checked = event.target.checked; });
     });
     document.getElementById('requirementForm').addEventListener('submit', saveRequirement);
+    const requirementPresets = document.getElementById('requirementValidityPresets');
+    const requirementStart = document.getElementById('startDate');
+    const requirementEnd = document.getElementById('endDate');
+    const presetButtons = [...requirementPresets.querySelectorAll('[data-preset]')];
+    const presetEnd = (value, preset) => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+        const [year, month, day] = value.split('-').map(Number);
+        const start = new Date(year, month - 1, day, 12);
+        if (start.getFullYear() !== year || start.getMonth() !== month - 1 || start.getDate() !== day) return '';
+        let end;
+        if (preset === 'month') end = new Date(year, month, 0, 12);
+        else if (preset === 'year') end = new Date(year, 11, 31, 12);
+        else {
+            const months = preset === '6months' ? 6 : preset === '1year' ? 12 : 24;
+            const targetMonth = new Date(year, month - 1 + months, 1, 12);
+            const lastDay = new Date(targetMonth.getFullYear(), targetMonth.getMonth() + 1, 0, 12).getDate();
+            end = new Date(targetMonth.getFullYear(), targetMonth.getMonth(), Math.min(day, lastDay), 12);
+            end.setDate(end.getDate() - 1);
+        }
+        return localDateValue(end);
+    };
+    const syncPresets = () => {
+        const match = presetButtons.find(button => requirementEnd.value && presetEnd(requirementStart.value, button.dataset.preset) === requirementEnd.value);
+        presetButtons.forEach(button => {
+            const selected = button === match;
+            button.classList.toggle('btn-primary', selected);
+            button.classList.toggle('btn-outline-primary', !selected);
+            button.setAttribute('aria-pressed', String(selected));
+        });
+    };
+    presetButtons.forEach(button => button.addEventListener('click', () => {
+        if (!requirementStart.value) { requirementStart.reportValidity(); return; }
+        requirementEnd.value = presetEnd(requirementStart.value, button.dataset.preset);
+        syncPresets();
+    }));
+    requirementStart.addEventListener('input', syncPresets);
+    requirementEnd.addEventListener('input', syncPresets);
+    document.getElementById('requirementModal').addEventListener('show.bs.modal', syncPresets);
     document.getElementById('requirementDocumentType')?.addEventListener('change', updateRequirementDocumentFields);
     document.getElementById('requirementDuplicateSelectAll')?.addEventListener('change', (event) => {
         document.querySelectorAll('.requirement-duplicate-check').forEach((input) => { input.checked = event.target.checked; });
@@ -2759,6 +2797,7 @@ function initRequirementsModule() {
         document.getElementById('requirementDuplicateSelectAll').checked = inputs.length > 0 && inputs.every(input => input.checked);
     });
     document.getElementById('newCatalogRequirementBtn')?.addEventListener('click', addCatalogRequirement);
+    document.getElementById('editCatalogRequirementBtn')?.addEventListener('click', editCatalogRequirement);
     document.getElementById('deleteCatalogRequirementBtn')?.addEventListener('click', deleteCatalogRequirement);
     document.getElementById('quickPhotoInput')?.addEventListener('change', uploadQuickPhoto);
 
@@ -3193,6 +3232,7 @@ function openAddRequirement() {
     document.getElementById('requirementWorkerId').value = currentWorkerId;
     document.getElementById('requirementPositionId').value = currentPositionId;
     document.getElementById('registrationDate').value = localDateValue();
+    document.getElementById('startDate').value = localDateValue();
     $('#requirementSelect').val(null).trigger('change');
     renderCurrentPdf(null);
     renderRequirementAudit(null, []);
@@ -3289,6 +3329,7 @@ async function fillRequirementModal(id) {
     document.getElementById('registrationDate').value = row.registration_date;
     document.getElementById('startDate').value = row.start_date;
     document.getElementById('endDate').value = row.end_date;
+    document.getElementById('endDate').dispatchEvent(new Event('input'));
     document.getElementById('pdfInput').dataset.existing = row.file_path && /\.pdf$/i.test(row.file_path) ? 'pdf' : (row.file_path ? 'legacy' : '0');
     const wordInput = document.getElementById('wordInput');
     if (wordInput) wordInput.dataset.existing = row.word_file_path ? '1' : '0';
@@ -3469,7 +3510,9 @@ function setRequirementReadonly(state) {
     });
     if (!state) updateRequirementDocumentFields();
     document.getElementById('newCatalogRequirementBtn')?.classList.toggle('d-none', state);
+    document.getElementById('editCatalogRequirementBtn')?.classList.toggle('d-none', state);
     document.getElementById('deleteCatalogRequirementBtn')?.classList.toggle('d-none', state);
+    document.getElementById('requirementValidityPresets')?.classList.toggle('d-none', state);
     document.getElementById('requirementDuplicatePositionsBlock')?.classList.toggle('d-none', state || !document.querySelector('.requirement-duplicate-check'));
 }
 
@@ -3676,6 +3719,43 @@ async function addCatalogRequirement() {
     }
     const option = new Option(data.text, data.id, true, true);
     $('#requirementSelect').append(option).trigger('change');
+}
+async function editCatalogRequirement() {
+    const select = $('#requirementSelect');
+    const id = select.val();
+    const currentName = select.find('option:selected').text().trim();
+    const focusTrap = requirementModal?._focustrap;
+    focusTrap?.deactivate?.();
+    try {
+        if (!id) {
+            await Swal.fire('Seleccione un requisito', 'Primero elija el requisito cuyo nombre desea editar.', 'info');
+            return;
+        }
+        const result = await Swal.fire({
+            title: 'Editar requisito',
+            text: 'El nuevo nombre se mostrará en todos los registros asociados.',
+            input: 'text', inputValue: currentName, inputAttributes: {maxlength: '150'},
+            showCancelButton: true, confirmButtonText: 'Guardar nombre', cancelButtonText: 'Cancelar',
+            inputValidator: value => value.trim() ? undefined : 'Ingrese el nombre del requisito.'
+        });
+        if (!result.isConfirmed || result.value.trim() === currentName) return;
+        const form = new FormData();
+        form.append('csrf_token', csrf);
+        form.append('id', id);
+        form.append('name', result.value.trim());
+        const response = await fetch(personalServiceUrl('guardar_catalogo_requisito.php'), {method: 'POST', body: form});
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.message || 'No se pudo editar el requisito.');
+        // Reemplazar la opción también renueva los datos internos de Select2.
+        select.find('option:selected').remove();
+        select.append(new Option(data.text, String(data.id), true, true)).trigger('change');
+        await loadRequirements();
+        await Swal.fire({icon: 'success', title: 'Nombre actualizado', timer: 1500, showConfirmButton: false});
+    } catch (error) {
+        await Swal.fire('Atención', error.message || 'No se pudo editar el requisito.', 'warning');
+    } finally {
+        if (document.getElementById('requirementModal')?.classList.contains('show')) focusTrap?.activate?.();
+    }
 }
 async function deleteCatalogRequirement() {
     const select = $('#requirementSelect');

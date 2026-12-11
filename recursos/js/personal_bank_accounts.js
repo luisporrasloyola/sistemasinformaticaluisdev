@@ -13,6 +13,19 @@ document.addEventListener('DOMContentLoaded', () => {
     const accountNumber = document.getElementById('workerBankAccountNumber');
     const currency = document.getElementById('workerBankCurrency');
     const cci = document.getElementById('workerBankCci');
+    const walletList = document.getElementById('workerWalletList');
+    const addWallet = document.getElementById('addWorkerWallet');
+    function addWalletRow(wallet = {}) {
+        if (walletList.children.length >= 20) return;
+        const row = document.createElement('div');
+        row.className = 'row g-2 align-items-end mb-2';
+        row.innerHTML = '<div class="col"><label class="form-label small">Billetera digital</label><input class="form-control wallet-name" placeholder="Ej. YAPE" maxlength="80" required></div><div class="col"><label class="form-label small">Número</label><input class="form-control wallet-number" placeholder="Ej. 961767644" maxlength="40" required></div><div class="col-auto"><button type="button" class="btn btn-outline-danger" title="Eliminar billetera" aria-label="Eliminar billetera"><i class="fa-solid fa-trash" aria-hidden="true"></i></button></div>';
+        row.querySelector('.wallet-name').value = wallet.name || '';
+        row.querySelector('.wallet-number').value = wallet.number || '';
+        row.querySelector('button').addEventListener('click', () => row.remove());
+        walletList.append(row);
+    }
+    addWallet.addEventListener('click', () => addWalletRow());
     const csrfToken = mainForm.querySelector('[name="csrf_token"]').value;
     const serviceUrl = container.dataset.bankService;
     const accountServiceUrl = container.dataset.accountService;
@@ -20,7 +33,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let editingIndex = -1;
 
     function syncAccounts() {
-        dataInput.value = JSON.stringify(accounts.map(({bank_id, account_number, currency, cci}) => ({bank_id, account_number, currency, cci})));
+        dataInput.value = JSON.stringify(accounts.map(({bank_id, account_number, currency, cci, wallets}) => ({bank_id, account_number, currency, cci, wallets: wallets || []})));
     }
 
     function renderAccounts() {
@@ -28,7 +41,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!accounts.length) {
             const row = body.insertRow();
             const cell = row.insertCell();
-            cell.colSpan = 5;
+            cell.colSpan = 6;
             cell.className = 'text-muted text-center py-3';
             cell.textContent = 'Aún no hay cuentas bancarias registradas.';
             syncAccounts();
@@ -40,6 +53,13 @@ document.addEventListener('DOMContentLoaded', () => {
             [bankName, account.account_number, account.currency === 'USD' ? 'Dólares (USD)' : 'Soles (PEN)', account.cci].forEach(value => {
                 row.insertCell().textContent = value;
             });
+            const walletsCell = row.insertCell();
+            if (account.wallets?.length) account.wallets.forEach(wallet => {
+                const line = document.createElement('div');
+                line.textContent = `${wallet.name}: ${wallet.number}`;
+                walletsCell.append(line);
+            });
+            else walletsCell.textContent = '—';
             const actions = row.insertCell();
             actions.className = 'text-nowrap';
             const edit = document.createElement('button');
@@ -76,6 +96,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function openAccount(index = -1) {
         editingIndex = index;
         form.reset();
+        walletList.replaceChildren();
         form.classList.remove('was-validated');
         const account = accounts[index];
         document.getElementById('workerBankAccountModalTitle').textContent = account ? 'Editar cuenta bancaria' : 'Nueva cuenta bancaria';
@@ -85,6 +106,7 @@ document.addEventListener('DOMContentLoaded', () => {
             accountNumber.value = account.account_number;
             currency.value = account.currency;
             cci.value = account.cci;
+            (account.wallets || []).forEach(addWalletRow);
         }
         modal.show();
     }
@@ -103,6 +125,7 @@ document.addEventListener('DOMContentLoaded', () => {
             account_number: accountNumber.value.trim(),
             currency: currency.value,
             cci: cci.value.trim(),
+            wallets: [...walletList.children].map(row => ({name: row.querySelector('.wallet-name').value.trim(), number: row.querySelector('.wallet-number').value.trim()})),
         };
         if (accounts.some((existing, index) => index !== editingIndex && Number(existing.bank_id) === account.bank_id && existing.account_number === account.account_number && existing.currency === account.currency)) {
             Swal.fire('Atención', 'Esta cuenta bancaria ya está en la lista.', 'warning');
@@ -112,7 +135,7 @@ document.addEventListener('DOMContentLoaded', () => {
         submitButton.disabled = true;
         try {
             if (workerId > 0) {
-                const result = await requestAccount('save', {id: accounts[editingIndex]?.id || 0, ...account});
+                const result = await requestAccount('save', {id: accounts[editingIndex]?.id || 0, ...account, wallets: JSON.stringify(account.wallets)});
                 account.id = result.id;
                 account.bank_name = result.bank_name;
             }
@@ -194,5 +217,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
+    accounts.forEach(account => { try { account.wallets = JSON.parse(account.wallets_json || '[]'); } catch (_) { account.wallets = []; } });
     renderAccounts();
 });

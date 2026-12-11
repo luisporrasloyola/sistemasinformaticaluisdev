@@ -45,10 +45,12 @@ $positions = db()->query('SELECT * FROM positions WHERE status = 1 ORDER BY name
 $banks = [];
 $bankAccounts = [];
 $bankStorageReady = true;
+$walletStorageReady = true;
 try {
     $banks = db()->query('SELECT id, name FROM worker_bank_catalog ORDER BY name')->fetchAll();
+    try { db()->query('SELECT wallets_json FROM worker_bank_accounts LIMIT 0'); } catch (PDOException $e) { $walletStorageReady = false; }
     if ($id > 0) {
-        $stmt = db()->prepare('SELECT a.id, a.bank_id, b.name AS bank_name, a.account_number, a.currency, a.cci FROM worker_bank_accounts a JOIN worker_bank_catalog b ON b.id = a.bank_id WHERE a.worker_id = :id ORDER BY a.id');
+        $stmt = db()->prepare('SELECT a.id, a.bank_id, b.name AS bank_name, a.account_number, a.currency, a.cci, ' . ($walletStorageReady ? 'a.wallets_json' : 'NULL AS wallets_json') . ' FROM worker_bank_accounts a JOIN worker_bank_catalog b ON b.id = a.bank_id WHERE a.worker_id = :id ORDER BY a.id');
         $stmt->execute(['id' => $id]);
         $bankAccounts = $stmt->fetchAll();
     } else {
@@ -179,7 +181,7 @@ require __DIR__ . '/../../includes/header.php';
                     <?php if (!$bankStorageReady): ?><div class="alert alert-warning py-2">Para registrar cuentas bancarias, ejecute primero <code>database/worker_bank_accounts.sql</code> en esta base de datos.</div><?php endif; ?>
                     <div class="table-responsive border rounded" id="workerBankAccounts" data-worker-id="<?= (int) $worker['id'] ?>" data-accounts="<?= e(json_encode($bankAccounts, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?: '[]') ?>" data-bank-service="<?= e(APP_URL) ?>/servicios/bancos_personal.php" data-account-service="<?= e(APP_URL) ?>/servicios/cuentas_bancarias_personal.php">
                         <table class="table table-sm align-middle mb-0">
-                            <thead class="table-light"><tr><th>Banco</th><th>Número de cuenta</th><th>Moneda</th><th>CCI</th><th>Acciones</th></tr></thead>
+                            <thead class="table-light"><tr><th>Banco</th><th>Número de cuenta</th><th>Moneda</th><th>CCI</th><th>Billetera digital</th><th>Acciones</th></tr></thead>
                             <tbody id="workerBankAccountsBody"></tbody>
                         </table>
                     </div>
@@ -266,7 +268,10 @@ require __DIR__ . '/../../includes/header.php';
                 </div>
                 <div class="mb-3"><label class="form-label" for="workerBankAccountNumber">Número de cuenta</label><input class="form-control" id="workerBankAccountNumber" type="text" required autocomplete="off"><div class="invalid-feedback">Ingrese el número de cuenta.</div></div>
                 <div class="mb-3"><label class="form-label" for="workerBankCurrency">Tipo de moneda</label><select class="form-select" id="workerBankCurrency" required><option value="">Seleccione una moneda</option><option value="PEN">Soles (PEN)</option><option value="USD">Dólares (USD)</option></select><div class="invalid-feedback">Seleccione una moneda.</div></div>
-                <div><label class="form-label" for="workerBankCci">CCI</label><input class="form-control" id="workerBankCci" type="text" required autocomplete="off"><div class="invalid-feedback">Ingrese el CCI.</div></div>
+                    <div class="mb-3"><label class="form-label" for="workerBankCci">CCI</label><input class="form-control" id="workerBankCci" type="text" required autocomplete="off"><div class="invalid-feedback">Ingrese el CCI.</div></div>
+                    <div class="d-flex justify-content-between align-items-center mb-2"><label class="form-label mb-0">Billetera digital</label><button class="btn btn-sm btn-outline-primary" type="button" id="addWorkerWallet" aria-label="Agregar billetera digital" title="Agregar billetera digital" <?= $walletStorageReady ? '' : 'disabled' ?>><i class="fa-solid fa-plus" aria-hidden="true"></i></button></div>
+                    <?php if (!$walletStorageReady): ?><p class="small text-warning">Para habilitar billeteras, ejecute database/worker_bank_wallets.sql.</p><?php endif; ?>
+                    <div id="workerWalletList"></div>
             </div>
             <div class="modal-footer">
                 <button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancelar</button>
