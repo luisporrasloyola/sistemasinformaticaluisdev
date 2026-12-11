@@ -576,6 +576,15 @@ function initAttendanceMatrixDetail() {
     let manualInitialSnapshot = '';
     let pendingRegimeChange = null;
     let pairRequestSequence = 0;
+    const updateManualFieldHighlights = (pair = null) => {
+        document.querySelectorAll('#attendanceManualCorrectionForm .manual-field-highlight').forEach(node => node.classList.remove('manual-field-highlight'));
+        let records;
+        try { records = JSON.parse(manualForm?._viewedCell?.dataset.fieldHighlights || 'null'); } catch (_) { return; }
+        const info = Array.isArray(records) ? records.find(item => Number(item.entry_id) === Number(pair?.entry_mark_id)) : records;
+        if (!info || !Array.isArray(info.fields) || !pair || Number(info.entry_id) !== Number(pair.entry_mark_id)) return;
+        const ids = {entry_time:['matrixManualEntry'], exit_time:['matrixManualExit'], entry_location:['matrixManualEntryLocation'], exit_location:['matrixManualExitLocation'], exit_date:['matrixManualExitDay','matrixManualExitDate'], schedule:['matrixManualScheduleSelect'], project:['matrixManualProject']};
+        info.fields.forEach(field => (ids[field] || []).forEach(id => document.getElementById(id)?.closest('.attendance-mark-input, .attendance-manual-schedule')?.classList.add('manual-field-highlight')));
+    };
     const manualSnapshot = () => Array.from(document.querySelectorAll('#attendanceManualCorrectionForm input, #attendanceManualCorrectionForm select, #attendanceManualCorrectionForm textarea'))
         .filter((control) => !['worker_id', 'mark_date'].includes(control.name) && control.id !== 'matrixDayType')
         .map((control) => [control.id || control.name, control.value, control.checked, control.disabled]);
@@ -955,6 +964,10 @@ function initAttendanceMatrixDetail() {
                 exitDateWrap?.classList.toggle('d-none', !multiDay);
                 fields.manualEntryLocation.value = String(pair.entry_location_id || '');
                 fields.manualExitLocation.value = String(pair.exit_location_id || '');
+                const dayProject = manualForm?._viewedCell?.dataset.dailyProjectId;
+                fields.manualProject.value = dayProject !== undefined && dayProject !== ''
+                    ? (dayProject === '0' ? '' : dayProject)
+                    : String(pair.project_id || '');
                 const fullDate = (date) => (date || '').split('-').reverse().join('/');
                 fields.entry.textContent = `${pair.entry_time || '-'} · ${fullDate(pair.entry_date)}`;
                 fields.exit.textContent = pair.exit_time ? `${pair.exit_time} · ${fullDate(pair.exit_date)}` : 'Sin salida registrada';
@@ -963,11 +976,12 @@ function initAttendanceMatrixDetail() {
                 if (fields.manualScheduleSelect && fields.manualScheduleSelect.disabled) {
                     fields.manualScheduleSelect.value = String(pair.schedule_id || '');
                 }
-                [fields.manualEntryLocation, fields.manualExitLocation].forEach((select) => {
+                [fields.manualEntryLocation, fields.manualExitLocation, fields.manualProject].forEach((select) => {
                     if (window.jQuery && jQuery.fn.select2 && jQuery(select).hasClass('select2-hidden-accessible')) jQuery(select).trigger('change.select2');
                 });
                 syncManualLocationRequirements();
                 if (manualForm) manualForm.dataset.pairsReady = '1';
+                updateManualFieldHighlights(pair);
                 manualInitialSnapshot = JSON.stringify(manualSnapshot());
             };
             fields.manualPair.onchange = applyPair;
@@ -1018,12 +1032,14 @@ function initAttendanceMatrixDetail() {
             laborRegimeReason.value = '';
         }
         if (fields.adminMarkOpen) fields.adminMarkOpen._selectedCell = cell;
+        if (manualForm) manualForm._viewedCell = viewedCell || cell;
+        updateManualFieldHighlights();
         fields.date.textContent = (viewedCell || cell).dataset.date || '';
         const continuationNotice = document.getElementById('matrixContinuationEditNotice');
         if (continuationNotice) {
             continuationNotice.classList.toggle('d-none', !viewedCell);
             continuationNotice.textContent = viewedCell
-                ? `Fecha consultada: ${viewedCell.dataset.date}. Está corrigiendo el tramo original de la jornada del ${cell.dataset.date}. Los cambios se reflejan en todas las fechas que abarca el tramo.` : '';
+                ? `Fecha consultada: ${viewedCell.dataset.date}. El proyecto seleccionado se aplicará a esta fecha; las correcciones de marcaciones afectan al tramo original del ${cell.dataset.date}.` : '';
         }
         fields.worker.textContent = cell.dataset.worker || '';
         fields.company.textContent = cell.dataset.company || 'Sin empresa';
@@ -1120,7 +1136,10 @@ function initAttendanceMatrixDetail() {
             syncManualCalendarMode();
             fields.manualEntryLocation.value = cell.dataset.entryLocationId || '';
             fields.manualExitLocation.value = cell.dataset.exitLocationId || '';
-            fields.manualProject.value = cell.dataset.markedProjectId || '';
+            const dailyProject = (viewedCell || cell).dataset.dailyProjectId;
+            fields.manualProject.value = dailyProject !== '' && dailyProject !== undefined
+                ? (dailyProject === '0' ? '' : dailyProject)
+                : (viewedCell ? '' : (cell.dataset.markedProjectId || ''));
             [fields.manualEntryLocation, fields.manualExitLocation, fields.manualProject].forEach((select) => {
                 if (window.jQuery && jQuery.fn.select2 && jQuery(select).hasClass('select2-hidden-accessible')) jQuery(select).trigger('change.select2');
             });
@@ -1299,12 +1318,17 @@ function initAttendanceMatrixDetail() {
             }
             const button = laborRegimeForm.querySelector('button[type="submit"]');
             const body = new FormData(manualForm);
+            const viewedDate = manualForm._viewedCell?.dataset.dateIso || selectedCell?.dataset.dateIso || '';
+            body.set('project_view_date', viewedDate);
+            const originalProject = manualInitialSnapshot ? JSON.parse(manualInitialSnapshot).find(item => item[0] === 'matrixManualProject') : null;
+            if (originalProject && String(originalProject[1]) !== String(fields.manualProject.value)) body.set('daily_project_changed', '1');
             if (pendingRegimeChange) {
                 body.set('labor_regime', pendingRegimeChange.regime);
                 body.set('labor_reason', pendingRegimeChange.reason);
             }
             if (calendarOnlyMode) {
                 ['entry_time', 'exit_time', 'entry_location_id', 'exit_location_id', 'project_id', 'schedule_id'].forEach((name) => body.delete(name));
+                body.delete('daily_project_changed');
             }
             if (holidayWithMarks) body.set('attendance_result', 'feriado');
             if (fields.manualCalendarType?.value === 'holiday') {

@@ -64,6 +64,11 @@ if (is_admin()) {
 }
 $adminMarkProjects = is_admin() ? db()->query("SELECT id, name FROM attendance_projects WHERE status = 1 ORDER BY name")->fetchAll() : [];
 $correctionProjects = is_admin() ? db()->query("SELECT id, name, status FROM attendance_projects ORDER BY name")->fetchAll() : [];
+$mobilizationProjectIds = [];
+foreach (db()->query('SELECT id, name FROM attendance_projects') as $project) {
+    $name = mb_strtoupper(trim((string) $project['name']), 'UTF-8');
+    if (str_replace('Ó', 'O', $name) === 'MOVILIZACION') $mobilizationProjectIds[(int) $project['id']] = true;
+}
 
 if ($selectedWorkerId > 0) {
     $selectedWorker = array_values(array_filter(
@@ -414,6 +419,31 @@ if ($matrixRows && attendance_segments_schema_available(db())) {
     $dashboardSegmentTotals = attendance_segment_daily_totals($dashboardSegments, $scheduleDaysBySchedule);
     $dashboardSegmentPairs = attendance_segment_pairs_by_day($dashboardSegments, $dashboardSegmentTotals);
 }
+$dailyProjectOverrides = [];
+$manualFieldHighlights = [];
+try {
+    foreach (array_chunk(array_keys($matrixRows), 400) as $ids) {
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $dailyProjectStmt = db()->prepare("SELECT worker_id, work_date, project_id FROM attendance_daily_project_overrides WHERE worker_id IN ($marks) AND work_date BETWEEN ? AND ?");
+        $dailyProjectStmt->execute([...$ids, $monthStart, $monthEnd]);
+        foreach ($dailyProjectStmt as $item) $dailyProjectOverrides[(int) $item['worker_id']][(string) $item['work_date']] = (int) ($item['project_id'] ?? 0);
+    }
+} catch (PDOException $error) {
+    if ($error->getCode() !== '42S02') throw $error;
+}
+try {
+    foreach (array_chunk(array_keys($matrixRows), 400) as $ids) {
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $highlightStmt = db()->prepare("SELECT worker_id,work_date,entry_mark_id,exit_mark_id,fields_json FROM attendance_manual_field_highlights WHERE worker_id IN ($marks) AND work_date BETWEEN ? AND ?");
+        $highlightStmt->execute([...$ids, $monthStart, $monthEnd]);
+        foreach ($highlightStmt as $item) $manualFieldHighlights[(int) $item['worker_id']][(string) $item['work_date']][] = [
+            'entry_id' => (int) $item['entry_mark_id'], 'exit_id' => (int) $item['exit_mark_id'],
+            'fields' => json_decode((string) $item['fields_json'], true) ?: [],
+        ];
+    }
+} catch (PDOException $error) {
+    if ($error->getCode() !== '42S02') throw $error;
+}
 $matrixSummary = [];
 foreach ($matrixRows as $workerId => $worker) {
     $matrixSummary[$workerId] = [
@@ -674,6 +704,7 @@ document.addEventListener('DOMContentLoaded', () => {
         <span class="legend-rest"><strong>D</strong> Descanso</span>
         <span class="legend-rest-justified"><strong>DJ</strong> Descanso justificado</span>
         <span class="legend-holiday"><strong>FER</strong> Feriado</span>
+        <span class="legend-mobilization"><strong>M</strong> Movilización</span>
         <span class="legend-non-working"><strong>NL</strong> No laborable</span>
     </div>
     <div class="table-responsive attendance-matrix-wrap">
@@ -807,6 +838,22 @@ document.addEventListener('DOMContentLoaded', () => {
                             $attendanceCode = 'DE' . $extraDayNumber;
                             $attendanceLabel = 'Día Extra ' . $extraDayNumber;
                         }
+                        $isMobilization = false;
+                        if (!$manualAbsence) {
+                            $overrides = $dailyProjectOverrides[(int) $worker['worker_id']] ?? [];
+                            if (array_key_exists($cellDate, $overrides)) {
+                                $isMobilization = isset($mobilizationProjectIds[$overrides[$cellDate]]);
+                            } else {
+                                foreach ($cellPairs as $pair) {
+                                    if (($pair['work_date'] ?? '') === $cellDate && isset($mobilizationProjectIds[(int) ($pair['entry_project_id'] ?? 0)])) { $isMobilization = true; break; }
+                                }
+                                if (!$cellPairs && (isset($mobilizationProjectIds[(int) ($entry['project_id'] ?? 0)]) || isset($mobilizationProjectIds[(int) ($exit['project_id'] ?? 0)]))) $isMobilization = true;
+                            }
+                        }
+                        if ($isMobilization) {
+                            $attendanceCode = 'M';
+                            $attendanceLabel = 'Movilización';
+                        }
                         $isPurchasedDay = isset($purchasedDayRanges[(int)$worker['worker_id']][$cellDate]);
                         if ($isPurchasedDay) {
                             $attendanceCode = 'DC';
@@ -832,6 +879,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         if ($laborCycle && $attendanceCode === $laborCycle['code']) {
                             $cellClass = $laborCycle['rest'] ? 'matrix-rest' : ($laborCycle['transition'] ? 'matrix-non-working' : 'matrix-ok');
                         }
+                        if ($isMobilization) $cellClass = 'matrix-mobilization';
                         if ($isPurchasedDay) $cellClass = 'matrix-purchased-day';
                         if (!$isAssignedPeriod && $attendanceCode === '' && !$calendarEvent) {
                             $cellClass = 'matrix-empty';
@@ -908,6 +956,8 @@ document.addEventListener('DOMContentLoaded', () => {
                             data-holiday-double-enabled="<?= isset($holidayDoubleDisabled[(int) $worker['worker_id']][$cellDate]) ? '0' : '1' ?>"
                             data-calendar-name="<?= e((string) ($calendarEvent['name'] ?? '')) ?>"
                             data-entry-project-id="<?= (int) ($entry['project_id'] ?? 0) ?>"
+                            data-daily-project-id="<?= e(array_key_exists($cellDate, $dailyProjectOverrides[(int) $worker['worker_id']] ?? []) ? (string) $dailyProjectOverrides[(int) $worker['worker_id']][$cellDate] : '') ?>"
+                            data-field-highlights="<?= e(json_encode($manualFieldHighlights[(int) $worker['worker_id']][$cellDate] ?? null, JSON_UNESCAPED_UNICODE)) ?>"
                             data-assignment-project-id="<?= (int) $worker['assignment_project_id'] ?>"
                             data-code="<?= e($attendanceCode ?: attendance_calendar_event_abbreviation($calendarEventType)) ?>"
                             data-base-code="<?= e($baseAttendanceCode) ?>"

@@ -1358,6 +1358,10 @@ body {
 }
 .matrix-extra-day{background:#e0f2fe!important;color:#075985!important}
 .matrix-purchased-day{background:#fef3c7!important;color:#92400e!important}
+.matrix-mobilization{background:#fef08a!important;color:#713f12!important}
+.attendance-matrix .matrix-mobilization > span{background:#ca8a04;color:#fff}
+.attendance-matrix-legend .legend-mobilization{background:#fef9c3;border-color:#eab308;color:#713f12}
+.attendance-matrix-legend .legend-mobilization strong{background:#ca8a04;color:#fff}
 .attendance-matrix .matrix-purchased-day > span{background:#b45309}
 .legend-purchased-day{background:#fef3c7!important;color:#92400e!important;border:1px solid #fbbf24!important}
 .legend-purchased-day strong{background:#b45309!important;color:#fff!important}
@@ -7497,6 +7501,11 @@ input[type="checkbox"]:active {
 .attendance-manual-audit strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.8rem;color:#4c1d95}
 .attendance-manual-audit time{margin-top:2px;font-size:.7rem;color:#6d28d9}
 .attendance-manual-audit-reason{margin:5px 0 0;font-size:.72rem;line-height:1.35;color:#4c1d95;overflow-wrap:anywhere;white-space:pre-wrap}
+#attendanceMatrixDetailModal .manual-field-highlight > label,
+#attendanceMatrixDetailModal .manual-field-highlight .attendance-exit-label label{color:#6d28d9;font-weight:700}
+#attendanceMatrixDetailModal .manual-field-highlight .form-control,
+#attendanceMatrixDetailModal .manual-field-highlight .form-select,
+#attendanceMatrixDetailModal .manual-field-highlight .select2-selection{border-color:#a78bfa!important;background:#f5f3ff!important;box-shadow:0 0 0 2px rgba(139,92,246,.15)}
 .attendance-manual-form{display:flex;flex-direction:column;min-width:0;margin:0!important;padding:15px 16px;border-color:#bfdbfe;border-radius:14px;background:#fff;box-shadow:0 8px 24px rgba(37,99,235,.07)}
 .attendance-manual-heading{margin-bottom:10px}
 .attendance-manual-heading>span{width:36px;height:36px}
@@ -7547,6 +7556,7 @@ input[type="checkbox"]:active {
 @media(max-width:575.98px){#attendanceMatrixDetailModal .attendance-matrix-modal-dialog{width:calc(100vw - 16px);margin:.5rem auto}#attendanceMatrixDetailModal .modal-content{max-height:calc(100vh - 16px)}}
 #attendanceMatrixDetailModal .attendance-manual-location .select2-container{width:100%!important;min-width:0;max-width:100%}
 #attendanceMatrixDetailModal .attendance-manual-location .select2-selection--single{min-height:39px!important;border-color:#cbd5e1!important;border-radius:9px!important;background:#fff!important}
+#attendanceMatrixDetailModal .attendance-manual-location.manual-field-highlight .select2-selection--single{border-color:#a78bfa!important;background:#f5f3ff!important;box-shadow:0 0 0 2px rgba(139,92,246,.15)}
 #attendanceMatrixDetailModal .attendance-manual-location .select2-selection__rendered{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:37px!important;padding-left:12px!important;padding-right:34px!important;font-size:.84rem}
 #attendanceMatrixDetailModal .attendance-manual-location .select2-selection__arrow{height:37px!important}
 #attendanceMatrixDetailModal .select2-container--open{z-index:1085}

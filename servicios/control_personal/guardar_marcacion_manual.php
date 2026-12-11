@@ -53,6 +53,9 @@ $requestedScheduleId = max(0, (int) ($_POST['schedule_id'] ?? 0));
 $projectProvided = array_key_exists('project_id', $_POST);
 $projectValue = trim((string) ($_POST['project_id'] ?? ''));
 $projectId = $projectValue === '' ? 0 : (ctype_digit($projectValue) ? (int) $projectValue : -1);
+$projectViewDate = trim((string) ($_POST['project_view_date'] ?? $markDate));
+$dailyProjectChanged = ($_POST['daily_project_changed'] ?? '') === '1';
+if (!manual_valid_date($projectViewDate) || $projectViewDate > date('Y-m-d')) manual_response(['ok' => false, 'message' => 'La fecha del proyecto no es válida.'], 422);
 
 if (!$workerId || !manual_valid_date($markDate)) manual_response(['ok' => false, 'message' => 'El trabajador o la fecha no son válidos.'], 422);
 if ($markDate > date('Y-m-d')) manual_response(['ok' => false, 'message' => 'No se pueden corregir jornadas futuras.'], 409);
@@ -90,6 +93,18 @@ if ($projectProvided && $projectId > 0) {
     $projectCheck = $pdo->prepare('SELECT id FROM attendance_projects WHERE id=:project AND status=1 LIMIT 1');
     $projectCheck->execute(['project' => $projectId]);
     if (!$projectCheck->fetchColumn()) manual_response(['ok' => false, 'message' => 'Seleccione un proyecto activo.'], 422);
+}
+$dailyProjectId = $projectId;
+if ($projectViewDate !== $markDate) {
+    if (!$selectedEntryMarkId || !attendance_segments_schema_available($pdo)) manual_response(['ok' => false, 'message' => 'Seleccione un tramo válido para esta fecha.'], 422);
+    $viewSegment = $pdo->prepare('SELECT e.marked_at AS entry_at, x.marked_at AS exit_at FROM attendance_work_segments s JOIN attendance_marks e ON e.id=s.entry_mark_id LEFT JOIN attendance_marks x ON x.id=s.exit_mark_id WHERE s.worker_id=? AND s.entry_mark_id=? AND s.work_date=?');
+    $viewSegment->execute([$workerId, $selectedEntryMarkId, $markDate]);
+    $segment = $viewSegment->fetch();
+    if (!$segment || empty($segment['exit_at']) || substr((string) $segment['entry_at'], 0, 10) > $projectViewDate || (string) $segment['exit_at'] <= $projectViewDate . ' 00:00:00') {
+        manual_response(['ok' => false, 'message' => 'El tramo no corresponde a la fecha seleccionada.'], 409);
+    }
+    // El proyecto del día consultado no debe reemplazar el proyecto de todo el tramo.
+    $projectProvided = false;
 }
 
 if ($attendanceResult === 'falta') {
@@ -291,6 +306,13 @@ $saveMark = static function (string $type, string $time, int $locationId) use ($
 try {
     $pdo->beginTransaction();
     $pdo->prepare('SELECT id FROM workers WHERE id=? FOR UPDATE')->execute([$workerId]);
+    $beforeMarks = [];
+    $beforeIds = array_values(array_filter([$selectedEntryMarkId, $selectedExitMarkId]));
+    if ($beforeIds) {
+        $beforeStmt = $pdo->prepare('SELECT id, mark_type, mark_time, marked_at, location_id, schedule_id, project_id FROM attendance_marks WHERE worker_id=? AND id IN (' . implode(',', array_fill(0, count($beforeIds), '?')) . ')');
+        $beforeStmt->execute([$workerId, ...$beforeIds]);
+        foreach ($beforeStmt as $beforeMark) $beforeMarks[$beforeMark['mark_type']] = $beforeMark;
+    }
     $reopenUntil = $affectedEndDate($pdo, $workerId, $markDate, $exitMarkDate ?? '');
     attendance_report_reopen_for_correction($pdo, $workerId, $markDate, $reopenUntil, $reason, $actorId);
     $clearOverride = $pdo->prepare('DELETE FROM attendance_manual_day_overrides WHERE worker_id=:worker AND mark_date=:date');
@@ -409,6 +431,40 @@ try {
             'enabled' => (int) $holidayDoubleEnabled, 'actor' => $actorId]);
     }
     if ($requestedLaborRegime !== '') attendance_labor_regime_correct($pdo, $workerId, $markDate, $requestedLaborRegime, $laborReason, $actorId);
+    if ($dailyProjectChanged) {
+        try {
+            $dailyProject = $pdo->prepare('INSERT INTO attendance_daily_project_overrides (worker_id, work_date, project_id, updated_by_user_id) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE project_id=VALUES(project_id), updated_by_user_id=VALUES(updated_by_user_id), updated_at=CURRENT_TIMESTAMP');
+            $dailyProject->execute([$workerId, $projectViewDate, $dailyProjectId ?: null, $actorId]);
+        } catch (PDOException $error) {
+            if ($error->getCode() === '42S02') throw new DomainException('Para guardar el proyecto por fecha, instale attendance_daily_project_overrides.sql.');
+            throw $error;
+        }
+    }
+    $changedFields = [];
+    foreach (['entrada' => $entrySavedId, 'salida' => $exitSavedId] as $type => $savedId) {
+        if (!$savedId) continue;
+        $afterStmt = $pdo->prepare('SELECT mark_time, marked_at, location_id, schedule_id, project_id FROM attendance_marks WHERE worker_id=? AND id=?');
+        $afterStmt->execute([$workerId, $savedId]);
+        $after = $afterStmt->fetch();
+        $before = $beforeMarks[$type] ?? null;
+        if (!$before || !$after) continue;
+        if ($before['mark_time'] !== $after['mark_time']) $changedFields[] = $type === 'entrada' ? 'entry_time' : 'exit_time';
+        if ((int) $before['location_id'] !== (int) $after['location_id']) $changedFields[] = $type === 'entrada' ? 'entry_location' : 'exit_location';
+        if ($type === 'salida' && substr((string) $before['marked_at'], 0, 10) !== substr((string) $after['marked_at'], 0, 10)) $changedFields[] = 'exit_date';
+        if ((int) $before['schedule_id'] !== (int) $after['schedule_id']) $changedFields[] = 'schedule';
+        if ((int) $before['project_id'] !== (int) $after['project_id']) $changedFields[] = 'project';
+    }
+    if ($dailyProjectChanged) $changedFields[] = 'project';
+    try {
+        $existingHighlight = $pdo->prepare('SELECT fields_json FROM attendance_manual_field_highlights WHERE worker_id=? AND work_date=? AND entry_mark_id=? FOR UPDATE');
+        $existingHighlight->execute([$workerId, $projectViewDate, (int) $entrySavedId]);
+        $existingFields = json_decode((string) ($existingHighlight->fetchColumn() ?: '[]'), true);
+        $changedFields = array_merge(is_array($existingFields) ? $existingFields : [], $changedFields);
+        $highlight = $pdo->prepare('INSERT INTO attendance_manual_field_highlights (worker_id,work_date,entry_mark_id,exit_mark_id,fields_json) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE entry_mark_id=VALUES(entry_mark_id),exit_mark_id=VALUES(exit_mark_id),fields_json=VALUES(fields_json),updated_at=CURRENT_TIMESTAMP');
+        $highlight->execute([$workerId,$projectViewDate,(int) $entrySavedId,(int) $exitSavedId,json_encode(array_values(array_unique($changedFields)), JSON_THROW_ON_ERROR)]);
+    } catch (PDOException $error) {
+        if ($error->getCode() !== '42S02') throw $error;
+    }
     attendance_segments_assert_chronology($pdo, $workerId, $markDate);
     $pdo->commit();
     manual_response(['ok' => true, 'message' => $attendanceResult === 'feriado'

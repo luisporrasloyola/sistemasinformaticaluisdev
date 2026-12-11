@@ -18,7 +18,7 @@ $available = (int) $pdo->query("SELECT COUNT(*) FROM information_schema.TABLES
 if (!$available) json_response(['ok' => true, 'pairs' => []]);
 $stmt = $pdo->prepare('SELECT s.entry_mark_id,s.exit_mark_id,e.marked_at AS entry_at,
         x.marked_at AS exit_at,e.location_id AS entry_location_id,x.location_id AS exit_location_id,
-        e.schedule_id
+        e.schedule_id, e.project_id
     FROM attendance_work_segments s
     JOIN attendance_marks e ON e.id=s.entry_mark_id
     LEFT JOIN attendance_marks x ON x.id=s.exit_mark_id
@@ -39,6 +39,7 @@ foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $index => $row) {
         'entry_location_id' => (int) $row['entry_location_id'],
         'exit_location_id' => (int) ($row['exit_location_id'] ?? 0),
         'schedule_id' => (int) $row['schedule_id'],
+        'project_id' => (int) ($row['project_id'] ?? 0),
     ];
 }
 json_response(['ok' => true, 'pairs' => $pairs]);

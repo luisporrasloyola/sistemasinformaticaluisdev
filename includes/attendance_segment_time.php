@@ -170,7 +170,7 @@ function attendance_segment_records_for_period(PDO $pdo, array $workerIds, strin
     foreach (array_chunk($workerIds, 400) as $chunk) {
         $marks = implode(',', array_fill(0, count($chunk), '?'));
         $stmt = $pdo->prepare("SELECT s.worker_id,s.work_date,s.entry_mark_id,s.exit_mark_id,
-                e.assignment_id,e.schedule_id,e.marked_at AS entry_at,x.marked_at AS exit_at,
+                e.assignment_id,e.schedule_id,e.project_id AS entry_project_id,e.marked_at AS entry_at,x.marked_at AS exit_at,
                 e.location_status AS entry_location_status,x.location_status AS exit_location_status,
                 e.location_id AS entry_location_id,x.location_id AS exit_location_id,
                 le.name AS entry_location,lx.name AS exit_location
@@ -216,6 +216,7 @@ function attendance_segment_pairs_by_day(array $segments, array $dailyTotals): a
                 'exit_location_id' => 0,
                 'work_date' => $date,
                 'schedule_id' => (int) $segment['schedule_id'],
+                'entry_project_id' => (int) ($segment['entry_project_id'] ?? 0),
                 'gross_minutes_on_date' => null,
                 'net_minutes_on_date' => null,
             ];
@@ -246,6 +247,7 @@ function attendance_segment_pairs_by_day(array $segments, array $dailyTotals): a
                 'exit_location_id' => (int) ($segment['exit_location_id'] ?? 0),
                 'work_date' => (string) $segment['work_date'],
                 'schedule_id' => (int) $segment['schedule_id'],
+                'entry_project_id' => (int) ($segment['entry_project_id'] ?? 0),
                 'gross_minutes_on_date' => intdiv($end - $cursor, 60),
                 'net_minutes_on_date' => $net,
             ];
