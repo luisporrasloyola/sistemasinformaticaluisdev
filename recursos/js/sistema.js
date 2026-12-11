@@ -2854,6 +2854,28 @@ async function loadWorker(id) {
     currentPositionId = select.value || null;
     await loadRequirements();
     const linkedParams = new URLSearchParams(location.search);
+    const highlightedId = linkedParams.get('resaltar_requisito');
+    if (/^[1-9]\d*$/.test(highlightedId || '')) {
+        const target = requirementRows.find(row => String(row.id) === highlightedId);
+        if (target) {
+            if (target.folder_id) { openRequirementFolders.add(String(target.folder_id)); renderRequirements(); }
+            const item = [...document.querySelectorAll('#requirementsTable tbody tr[data-requirement-row-id]')]
+                .find(row => row.dataset.requirementRowId === highlightedId);
+            if (item) {
+                item.classList.add('requirement-origin-highlight');
+                item.scrollIntoView({behavior: 'smooth', block: 'center', inline: 'nearest'});
+                setTimeout(() => item.classList.remove('requirement-origin-highlight'), 8000);
+            }
+        } else {
+            const notice = document.createElement('div');
+            notice.className = 'alert alert-info mt-2';
+            notice.textContent = 'El requisito no está disponible para este trabajador y puesto.';
+            document.getElementById('requirementsWorkspace').prepend(notice);
+        }
+        const clean = new URL(location.href);
+        clean.searchParams.delete('resaltar_requisito');
+        history.replaceState(null, '', clean);
+    }
     const linkedRequirement = Number(linkedParams.get('requisito_registro_id'));
     if (linkedRequirement && requirementRows.some(row => Number(row.id) === linkedRequirement) && window.pmiPersonalReadOnly !== true) {
         openEditRequirement(linkedRequirement);
@@ -2990,7 +3012,7 @@ function renderRequirements() {
             : '';
         const removeFromFolderButton = !personalReadOnly && row.folder_id ? `<button class="btn btn-sm btn-outline-warning" type="button" onclick="removeRequirementFromFolder(${Number(row.id)})" title="Quitar de la carpeta sin borrar el requisito"><i class="fa-solid fa-folder-minus"></i></button>` : '';
         tbody.insertAdjacentHTML('beforeend', `
-            <tr class="${inFolder ? `requirement-folder-item${isLast ? ' is-last' : ''}` : 'requirement-ungrouped-item'}" ${orderAttributes('record', row.id, row.folder_id)}>
+            <tr class="${inFolder ? `requirement-folder-item${isLast ? ' is-last' : ''}` : 'requirement-ungrouped-item'}" data-requirement-row-id="${Number(row.id)}" ${orderAttributes('record', row.id, row.folder_id)}>
                 <td class="text-center">
                     <input class="form-check-input requirement-download-check" type="checkbox" value="${row.id}" data-has-attachment="${hasAttachment ? '1' : '0'}" title="Seleccionar registro">
                 </td>

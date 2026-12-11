@@ -6751,6 +6751,11 @@ input[type="checkbox"]:active {
     max-width: 230px;
 }
 
+#requirementsTable tr.requirement-origin-highlight > td {
+    background: #eaf3ff !important;
+    box-shadow: inset 0 2px #93c5fd, inset 0 -2px #93c5fd;
+}
+
 /* Mantiene cada duración alineada con su pareja de marcaciones. */
 .attendance-daily-grid .report-pair-mark,
 .attendance-daily-grid .report-pair-duration {

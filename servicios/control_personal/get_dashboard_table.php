@@ -254,6 +254,16 @@ try {
             }
 
             $approveButton = '';
+            $originButton = '';
+            if ($hasRequirement && in_array($stateKey, ['rojo', 'amarillo'], true)
+                && current_user_can_module('requisitos.pmi_individual')
+                && current_user_can_document('requisitos.pmi_individual', (int) $row['requirement_id'], 'view')) {
+                $originUrl = APP_URL . '/modulos/requisitos/pmi_individual.php?' . http_build_query([
+                    'worker_id' => (int) $row['worker_id'], 'puesto_id' => (int) $row['position_id'],
+                    'resaltar_requisito' => (int) $row['requirement_row_id'],
+                ]);
+                $originButton = '<a class="btn btn-sm btn-outline-primary" href="' . e($originUrl) . '" title="Ir al requisito" aria-label="Ir al requisito ' . e($requirementText) . '"><i class="fa-solid fa-arrow-up-right-from-square" aria-hidden="true"></i></a> ';
+            }
             if (is_admin() && $observationStatus === 'observed' && $hasRequirement) {
                 $approveButton = ' <button class="btn btn-sm btn-outline-success dashboard-approve-observation-btn" type="button" title="Marcar conforme" data-requirement-id="' . (int) $row['requirement_row_id'] . '"><i class="fa-solid fa-check"></i></button>';
             }
@@ -272,7 +282,7 @@ try {
             $html .= '<td>' . e($requirementText) . '</td>';
             $html .= '<td><span class="badge ' . e($stateClass) . '">' . e($stateText) . '</span></td>';
             $html .= '<td>' . e($row['registered_by'] ?? '') . '</td>';
-            $html .= '<td><div class="dashboard-action-group">' . $fileButton . ' ' . $obsButton . $approveButton . '</div></td>';
+            $html .= '<td><div class="dashboard-action-group">' . $originButton . $fileButton . ' ' . $obsButton . $approveButton . '</div></td>';
             $html .= '</tr>';
         }
     }
