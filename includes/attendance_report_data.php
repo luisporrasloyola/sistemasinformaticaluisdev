@@ -738,8 +738,7 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 }
                 $eventType = (string) ($calendarEvent['event_type'] ?? '');
                 $holidayDoubleEnabled = $eventType === 'holiday' && !isset($holidayDoubleDisabled[$id][$date]);
-                $holidayCalendarOnlyMarks = $eventType === 'holiday'
-                    && (($entry['final_status'] ?? '') === 'feriado' || ($exit['final_status'] ?? '') === 'feriado');
+                $holidayCalendarOnlyMarks = attendance_calendar_holiday_display($eventType, $entry, $exit, 'final_status');
                 $isNonWorking = attendance_calendar_is_non_working_event($eventType);
                 $hasSchedule = $scheduleDay !== null;
                 $isLate = $entry && (($entry['schedule_status'] ?? '') === 'tardanza' || ($entry['final_status'] ?? '') === 'tardanza');

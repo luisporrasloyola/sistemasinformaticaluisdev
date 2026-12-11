@@ -750,8 +750,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             && !$isExplicitlyProgrammed;
                         $isScheduledDay = !$isNonWorkingDay && ($isExplicitlyProgrammed || ($isAssignedPeriod && $isWeeklyScheduled));
                         $isAbsence = $manualAbsence || (!$entry && !$exit && !$segmentWorked && $cellDate < $today && $isScheduledDay);
-                        $calendarOnlyHoliday = $calendarEventType === 'holiday'
-                            && (($entry['status'] ?? '') === 'feriado' || ($exit['status'] ?? '') === 'feriado');
+                        $calendarOnlyHoliday = attendance_calendar_holiday_display($calendarEventType, $entry, $exit, 'status');
                         $attendanceCode = '';
                         $attendanceLabel = '';
                         $incidents = [];
@@ -788,7 +787,7 @@ document.addEventListener('DOMContentLoaded', () => {
                                 $attendanceLabel = 'Asistió sin incidencias';
                             }
                         }
-                        if ($laborCycle && ($entry || $exit || $segmentWorked) && !$manualAbsence) {
+                        if ($laborCycle && ($entry || $exit || $segmentWorked) && !$manualAbsence && !$calendarOnlyHoliday) {
                             $attendanceCode = $laborCycle['code'];
                             $attendanceLabel = 'Régimen 21×7 · ' . $laborCycle['code'] . ' · con marcación';
                             $incidents = [];

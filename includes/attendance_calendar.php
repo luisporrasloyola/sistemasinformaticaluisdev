@@ -117,3 +117,13 @@ function attendance_calendar_overrides_marks(string $eventType): bool
 {
     return in_array($eventType, ['vacation', 'rest', 'non_working'], true);
 }
+
+/** Un tramo que continúa en feriado no constituye una nueva marcación de asistencia. */
+function attendance_calendar_holiday_display(string $eventType, ?array $entry, ?array $exit, string $statusField): bool
+{
+    return $eventType === 'holiday' && (
+        (!$entry && !$exit)
+        || ($entry[$statusField] ?? '') === 'feriado'
+        || ($exit[$statusField] ?? '') === 'feriado'
+    );
+}
