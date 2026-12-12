@@ -78,6 +78,14 @@ $seconds = attendance_segment_daily_totals([
     $segment(1,'2026-12-31',3,'2026-12-31 23:59:30','2027-01-01 00:00:30'),
 ],$days)[1];
 $check($seconds['2026-12-31']['break_minutes'] + $seconds['2027-01-01']['break_minutes']===0
-    && $seconds['2026-12-31']['net_minutes'] + $seconds['2027-01-01']['net_minutes']===1,
-    'Un minuto trabajado se conserva al cruzar de año sin descuento de almuerzo.');
+    && $seconds['2026-12-31']['net_minutes'] + $seconds['2027-01-01']['net_minutes']===0,
+    'Cada fecha muestra y suma solo sus minutos completos, sin trasladar segundos.');
+$secondsPerPair = [
+    $segment(1,'2026-12-12',3,'2026-12-12 11:18:21','2026-12-12 11:19:23'),
+    $segment(1,'2026-12-12',3,'2026-12-12 11:20:36','2026-12-12 11:28:34'),
+];
+$secondsDay = attendance_segment_daily_totals($secondsPerPair,$days)[1]['2026-12-12'];
+$secondsPairs = attendance_segment_pairs_by_day($secondsPerPair, [1 => ['2026-12-12' => $secondsDay]])[1]['2026-12-12'];
+$check(array_column($secondsPairs, 'gross_minutes_on_date') === [1,7] && $secondsDay['net_minutes'] === 8,
+    'Los minutos trabajados deben sumar los minutos completos visibles de cada tramo.');
 echo "Phase 4: {$checks} pure interval checks passed.\n";

@@ -111,12 +111,14 @@ function attendance_segment_overtime_by_day(array $segments, array $scheduleDays
             $net = $day['net_intervals'] ?? [];
             $early = $windows['early'][$worker][$date] ?? [];
             $exit = $windows['exit'][$worker][$date] ?? [];
+            $eligibleEarly = min((int) $day['net_minutes'], intdiv(attendance_segment_intersection_seconds($net, $early), 60));
+            $eligibleExit = min(max(0, (int) $day['net_minutes'] - $eligibleEarly), intdiv(attendance_segment_intersection_seconds(
+                attendance_segment_subtract($net, $early), $exit), 60));
             $result[$worker][$date] = attendance_segment_overtime_day(
                 $net, (int) $day['net_minutes'], $base, $early, $exit
             ) + [
-                'eligible_early_minutes' => intdiv(attendance_segment_intersection_seconds($net, $early), 60),
-                'eligible_exit_minutes' => intdiv(attendance_segment_intersection_seconds(
-                    attendance_segment_subtract($net, $early), $exit), 60),
+                'eligible_early_minutes' => $eligibleEarly,
+                'eligible_exit_minutes' => $eligibleExit,
                 'early_eligible' => !empty($windows['early_eligible'][$worker][$date]),
                 'exit_after_schedule' => !empty($windows['exit_after_schedule'][$worker][$date]),
             ];

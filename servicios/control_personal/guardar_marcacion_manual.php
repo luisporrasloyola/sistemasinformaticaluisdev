@@ -110,6 +110,8 @@ if ($projectViewDate !== $markDate) {
 if ($attendanceResult === 'falta') {
     try {
         $pdo->beginTransaction();
+        try { $pdo->prepare('DELETE FROM attendance_daily_result_overrides WHERE worker_id=? AND work_date=?')->execute([$workerId, $markDate]); }
+        catch (PDOException $error) { if ($error->getCode() !== '42S02') throw $error; }
         $workerStmt = $pdo->prepare('SELECT id FROM workers WHERE id = :id LIMIT 1 FOR UPDATE');
         $workerStmt->execute(['id' => $workerId]);
         if (!$workerStmt->fetchColumn()) throw new DomainException('El trabajador no existe.');
@@ -305,6 +307,8 @@ $saveMark = static function (string $type, string $time, int $locationId) use ($
 
 try {
     $pdo->beginTransaction();
+    try { $pdo->prepare('DELETE FROM attendance_daily_result_overrides WHERE worker_id=? AND work_date=?')->execute([$workerId, $projectViewDate]); }
+    catch (PDOException $error) { if ($error->getCode() !== '42S02') throw $error; }
     $pdo->prepare('SELECT id FROM workers WHERE id=? FOR UPDATE')->execute([$workerId]);
     $beforeMarks = [];
     $beforeIds = array_values(array_filter([$selectedEntryMarkId, $selectedExitMarkId]));

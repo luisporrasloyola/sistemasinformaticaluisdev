@@ -67,6 +67,44 @@ try {
         && $jan['worked_minutes'] === 300 && $jan['mark_pairs'][0]['net_minutes_on_date'] === 300,
         'Enero: 5 h brutas sin descuento al no alcanzar el umbral diario.');
     $check($dec['mark_pairs'][2]['ends_next_day'], 'La salida que cruza de año debe marcarse como día siguiente.');
+    $pdo->prepare("INSERT INTO attendance_hour_purchases(worker_id,purchase_date,purchase_end_date,purchase_unit,quantity_decimal,hours_decimal,hourly_rate,total_amount,purchased_minutes) VALUES(?,'2026-12-31','2027-01-01','day',2,17,1,2,1020)")->execute([$worker]);
+    $dcDec = attendance_report_build('2026-12-31','2026-12-31',$worker)['individual_rows'][0];
+    $dcJan = attendance_report_build('2027-01-01','2027-01-01',$worker)['individual_rows'][0];
+    $check($dcDec['state_code'] === 'DC' && $dcJan['state_code'] === 'DC'
+        && $dcDec['worked_minutes'] === $dec['worked_minutes'] && $dcJan['worked_minutes'] === $jan['worked_minutes'],
+        'DC prevalece en cada fecha comprada, incluso entre meses, sin modificar las horas.');
+    $pdo->prepare('DELETE FROM attendance_hour_purchases WHERE worker_id=?')->execute([$worker]);
+    $routeGroups = attendance_report_trips_by_pair([
+        ['started_at'=>'2026-12-31 15:30:00','first_destination'=>'Destino'],
+        ['started_at'=>'2026-12-31 19:00:00','first_destination'=>'Sin vincular'],
+    ], $dec['mark_pairs']);
+    $check(count($routeGroups['pairs'][(int)$dec['mark_pairs'][1]['entry_mark_id']] ?? []) === 1
+        && count($routeGroups['unmatched']) === 1,
+        'Cada desplazamiento se ubica en su tramo; los que no coinciden no se atribuyen a otro.');
+    $pdo->prepare('INSERT INTO attendance_locations(name,latitude,longitude) VALUES(?,0,0)')->execute([$token.'_corregido']);
+    $newPlace = (int) $pdo->lastInsertId();
+    $pdo->prepare("INSERT INTO attendance_daily_segment_locations(worker_id,work_date,entry_mark_id,mark_type,location_id) VALUES(?,'2027-01-01',?,'entrada',?)")
+        ->execute([$worker,(int) $dec['mark_pairs'][2]['entry_mark_id'],$newPlace]);
+    $changedJan = attendance_report_build('2027-01-01', '2027-01-01', $worker)['individual_rows'][0];
+    $unchangedDec = attendance_report_build('2026-12-31', '2026-12-31', $worker)['individual_rows'][0];
+    $check($changedJan['mark_pairs'][0]['entry_location'] === $token.'_corregido'
+        && $unchangedDec['mark_pairs'][2]['entry_location'] !== $token.'_corregido'
+        && $changedJan['worked_minutes'] === $jan['worked_minutes'],
+        'El lugar corregido afecta solo el tramo y fecha seleccionados, sin modificar horas.');
+    $pdo->prepare("INSERT INTO attendance_daily_result_overrides(worker_id,work_date,attendance_result) VALUES(?,'2026-12-31','tardanza')")
+        ->execute([$worker]);
+    $lateOverride = attendance_report_build('2026-12-31', '2026-12-31', $worker)['individual_rows'][0];
+    $check($lateOverride['state_key'] === 'late' && $lateOverride['worked_minutes'] === $dec['worked_minutes'],
+        'La corrección de tardanza cambia el estado sin alterar las horas trabajadas.');
+    $pdo->prepare('DELETE FROM attendance_daily_result_overrides WHERE worker_id=?')->execute([$worker]);
+    $pdo->prepare("INSERT INTO attendance_manual_day_overrides(worker_id,mark_date,attendance_status,reason) VALUES(?,'2026-12-31','falta','Prueba')")
+        ->execute([$worker]);
+    $absentReport = attendance_report_build('2026-12-31', '2026-12-31', $worker);
+    $absent = $absentReport['individual_rows'][0];
+    $check($absent['state_key'] === 'absent' && $absent['entry'] === '-' && $absent['exit'] === '-'
+        && $absent['worked_minutes'] === 0 && empty($absent['mark_pairs']),
+        'La falta oculta las marcaciones y no cuenta horas para esa fecha.');
+    $pdo->prepare('DELETE FROM attendance_manual_day_overrides WHERE worker_id=?')->execute([$worker]);
     attendance_segments_assert_chronology($pdo, $worker, '2026-12-31');
     $check(true, 'Los tres tramos originales no se superponen.');
     $secondEntryId = (int) $dec['mark_pairs'][1]['entry_mark_id'];

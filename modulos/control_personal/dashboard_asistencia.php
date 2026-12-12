@@ -402,6 +402,9 @@ try {
 }
 $dashboardSegmentTotals = [];
 $dashboardSegmentPairs = [];
+require_once __DIR__ . '/../../includes/attendance_daily_result_overrides.php';
+$dashboardDailyResults = attendance_daily_result_overrides(db(), array_keys($matrixRows), $monthStart, $monthEnd);
+$dailySegmentLocationOverrides = [];
 $purchasedDayRanges = [];
 if ($matrixRows && attendance_purchase_ranges_available()) {
     foreach (array_chunk(array_keys($matrixRows), 400) as $workerIds) {
@@ -418,6 +421,35 @@ if ($matrixRows && attendance_segments_schema_available(db())) {
     $dashboardSegments = attendance_segment_records_for_period(db(), array_keys($matrixRows), $monthStart, $monthEnd);
     $dashboardSegmentTotals = attendance_segment_daily_totals($dashboardSegments, $scheduleDaysBySchedule);
     $dashboardSegmentPairs = attendance_segment_pairs_by_day($dashboardSegments, $dashboardSegmentTotals);
+    require_once __DIR__ . '/../../includes/attendance_daily_segment_locations.php';
+    $dailySegmentLocationOverrides = attendance_daily_segment_locations(db(), array_keys($matrixRows), $monthStart, $monthEnd);
+    attendance_apply_daily_segment_locations($dashboardSegmentPairs, $dailySegmentLocationOverrides);
+    require_once __DIR__ . '/../../includes/attendance_daily_segment_projects.php';
+    attendance_apply_daily_segment_projects($dashboardSegmentPairs, attendance_daily_segment_projects(db(), array_keys($matrixRows), $monthStart, $monthEnd));
+}
+// Inicio de cada secuencia mostrada, con las mismas exclusiones de la matriz.
+$dashboardSegmentVisibleStarts = [];
+foreach ($dashboardSegmentPairs as $segmentWorkerId => $days) {
+    if (!isset($matrixRows[$segmentWorkerId])) continue;
+    $segmentWorker = $matrixRows[$segmentWorkerId];
+    ksort($days);
+    $lastDates = [];
+    $runStarts = [];
+    foreach ($days as $segmentDate => $pairs) {
+        $event = attendance_calendar_resolve_event($calendarEvents, $segmentDate, (int) $segmentWorkerId, (int) $segmentWorker['company_id']);
+        $absence = !$event && isset($manualDayOverrides[(int) $segmentWorkerId][$segmentDate]);
+        $eventType = (string) ($event['event_type'] ?? '');
+        $cycle = $laborCycleDates[(int) $segmentWorkerId][$segmentDate]['cycle'] ?? null;
+        if ($absence || (attendance_calendar_overrides_marks($eventType) && !($cycle && $eventType === 'rest'))) continue;
+        foreach ($pairs as $pair) {
+            $entryId = (int) ($pair['entry_mark_id'] ?? 0);
+            if (!$entryId) continue;
+            $previousDate = date('Y-m-d', strtotime($segmentDate . ' -1 day'));
+            if (($lastDates[$entryId] ?? '') !== $previousDate) $runStarts[$entryId] = $segmentDate;
+            $lastDates[$entryId] = $segmentDate;
+            $dashboardSegmentVisibleStarts[(int) $segmentWorkerId][$segmentDate][$entryId] = $runStarts[$entryId];
+        }
+    }
 }
 $dailyProjectOverrides = [];
 $manualFieldHighlights = [];
@@ -754,8 +786,12 @@ document.addEventListener('DOMContentLoaded', () => {
                         // Solo los datos que usa el modal: no repetir horarios ni estados internos en el HTML.
                         $cellPairDetails = array_map(static fn(array $pair): array => array_intersect_key($pair, array_flip([
                             'entry_mark_id', 'exit_mark_id', 'entry_at', 'exit_at', 'entry_location', 'exit_location',
-                            'work_date', 'net_minutes_on_date',
+                            'work_date', 'net_minutes_on_date', 'entry_project_id', 'entry_project_name', 'project_corrected',
                         ])), $cellPairs);
+                        foreach ($cellPairDetails as &$pairDetail) {
+                            $pairDetail['visible_start'] = $dashboardSegmentVisibleStarts[(int) $worker['worker_id']][$cellDate][(int) ($pairDetail['entry_mark_id'] ?? 0)] ?? $cellDate;
+                        }
+                        unset($pairDetail);
                         $continuationOnly = $segmentWorked && !$entry && !$exit;
                         $weekdayNumber = (int) date('N', strtotime($cellDate));
                         $markedAssignmentId = (int) ($entry['assignment_id'] ?? $exit['assignment_id'] ?? 0);
@@ -802,7 +838,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             if ($isEarlyExit) $incidents[] = 'Salida anticipada';
                             if (!$entry && !$segmentWorked) $incidents[] = 'Entrada no registrada';
                             if (!$exit && !$segmentWorked) $incidents[] = 'Salida no registrada';
-                            if ($continuationOnly) $incidents[] = 'Continuación de un tramo iniciado en otra fecha';
+                            if ($continuationOnly) $incidents[] = 'Jornada iniciada en otra fecha';
 
                             if ($isLate && $isEarlyExit) {
                                 $attendanceCode = 'ATSA';
@@ -824,6 +860,12 @@ document.addEventListener('DOMContentLoaded', () => {
                             $incidents = [];
                         }
 
+                        $manualResult = $dashboardDailyResults[(int) $worker['worker_id']][$cellDate] ?? null;
+                        if (!$manualAbsence && !$calendarEvent && !$laborCycle && ($entry || $exit || $segmentWorked) && in_array($manualResult, ['puntual','tardanza'], true)) {
+                            $attendanceCode = $manualResult === 'puntual' ? 'A' : 'T';
+                            $attendanceLabel = $manualResult === 'puntual' ? 'Asistió sin incidencias' : 'Asistió con tardanza';
+                        }
+
                         $restJustified = isset($restJustificationsByWorkerDate[(int) $worker['worker_id']][$cellDate])
                             && ($attendanceCode === 'D' || ($attendanceCode === '' && $calendarEventType === 'rest'));
                         if ($restJustified) {
@@ -841,13 +883,26 @@ document.addEventListener('DOMContentLoaded', () => {
                         $isMobilization = false;
                         if (!$manualAbsence) {
                             $overrides = $dailyProjectOverrides[(int) $worker['worker_id']] ?? [];
-                            if (array_key_exists($cellDate, $overrides)) {
-                                $isMobilization = isset($mobilizationProjectIds[$overrides[$cellDate]]);
-                            } else {
-                                foreach ($cellPairs as $pair) {
-                                    if (($pair['work_date'] ?? '') === $cellDate && isset($mobilizationProjectIds[(int) ($pair['entry_project_id'] ?? 0)])) { $isMobilization = true; break; }
+                            $eligiblePairs = array_values(array_filter($cellPairs, static fn(array $pair): bool =>
+                                ($pair['work_date'] ?? '') === $cellDate || !empty($pair['project_corrected'])
+                            ));
+                            if ($eligiblePairs) {
+                                usort($eligiblePairs, static fn(array $a, array $b): int =>
+                                    strcmp((string) ($a['entry_at'] ?? ''), (string) ($b['entry_at'] ?? ''))
+                                    ?: ((int) ($a['entry_mark_id'] ?? 0) <=> (int) ($b['entry_mark_id'] ?? 0))
+                                );
+                                $lastPair = $eligiblePairs[count($eligiblePairs) - 1];
+                                $projectId = (int) ($lastPair['entry_project_id'] ?? 0);
+                                // En una sola marcación se conserva la corrección diaria anterior.
+                                if (count($eligiblePairs) === 1 && empty($lastPair['project_corrected']) && array_key_exists($cellDate, $overrides)) {
+                                    $projectId = (int) $overrides[$cellDate];
                                 }
-                                if (!$cellPairs && (isset($mobilizationProjectIds[(int) ($entry['project_id'] ?? 0)]) || isset($mobilizationProjectIds[(int) ($exit['project_id'] ?? 0)]))) $isMobilization = true;
+                                $isMobilization = isset($mobilizationProjectIds[$projectId]);
+                            } elseif (!$cellPairs && array_key_exists($cellDate, $overrides)) {
+                                $isMobilization = isset($mobilizationProjectIds[$overrides[$cellDate]]);
+                            } elseif (!$cellPairs) {
+                                $lastMark = $exit ?: $entry;
+                                $isMobilization = isset($mobilizationProjectIds[(int) ($lastMark['project_id'] ?? 0)]);
                             }
                         }
                         if ($isMobilization) {
@@ -905,6 +960,10 @@ document.addEventListener('DOMContentLoaded', () => {
                         $manualCorrectionAllowed = is_admin() && !$continuationOnly && ($cellDate < $today || ($cellDate === $today && ($entry || $exit)));
                         $entryLocation = (string) ($entry['location'] ?? '');
                         $exitLocation = (string) ($exit['location'] ?? '');
+                        if (count($cellPairs) === 1) {
+                            $entryLocation = (string) ($cellPairs[0]['entry_location'] ?? $entryLocation);
+                            $exitLocation = (string) ($cellPairs[0]['exit_location'] ?? $exitLocation);
+                        }
                         $markedScheduleId = (int) ($entry['schedule_id'] ?? $exit['schedule_id'] ?? 0);
                         $markedProjectId = (int) ($entry['project_id'] ?? 0) ?: (int) ($exit['project_id'] ?? 0);
                         $displayScheduleId = $markedScheduleId ?: $scheduleId;
@@ -975,12 +1034,6 @@ document.addEventListener('DOMContentLoaded', () => {
                                 <span title="Sin asignación activa para esta fecha">-</span>
                             <?php elseif ($isRestDay): ?>
                                 <span title="Sin horario configurado">-</span>
-                            <?php endif; ?>
-                            <?php if ($cellPairs): ?>
-                                <button type="button" class="attendance-segments-trigger js-attendance-segments"
-                                    title="Ver <?= count($cellPairs) ?> tramo(s) de esta fecha"
-                                    aria-label="Ver <?= count($cellPairs) ?> tramo(s) de <?= e($worker['name']) ?> del <?= e(date('d/m/Y', strtotime($cellDate))) ?>"
-                                    aria-haspopup="dialog"><i class="fa-solid fa-diagram-project" aria-hidden="true"></i><b><?= count($cellPairs) ?></b></button>
                             <?php endif; ?>
                         </td>
                     <?php endforeach; ?>
@@ -1075,19 +1128,12 @@ document.addEventListener('DOMContentLoaded', () => {
     </section>
 </div>
 
-<div class="modal fade" id="attendanceSegmentsModal" tabindex="-1" aria-labelledby="attendanceSegmentsTitle" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable attendance-segments-dialog">
+<div class="modal fade" id="attendanceAdditionalSegmentsModal" tabindex="-1" aria-labelledby="attendanceAdditionalSegmentsTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
         <div class="modal-content">
-            <div class="modal-header"><div><h5 class="modal-title" id="attendanceSegmentsTitle">Tramos de asistencia</h5><p class="small text-muted mb-0" id="attendanceSegmentsContext"></p></div><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
-            <div class="modal-body">
-                <div class="attendance-segments-total mb-3" role="status">
-                    <div><p id="attendanceSegmentsTotalLabel" class="mb-1">Total de horas en este día</p><strong id="attendanceSegmentsTotal"></strong></div>
-                    <div class="small"><div id="attendanceSegmentsGross"></div><div id="attendanceSegmentsLunch"></div><div id="attendanceSegmentsPending" class="text-warning-emphasis mt-1 d-none">Hay tramos abiertos: el total incluye únicamente los tramos cerrados.</div></div>
-                </div>
-                <p class="small text-muted">Cada tramo conserva su entrada y salida reales. El neto indica únicamente las horas que aporta a la fecha consultada, después del almuerzo que corresponda.</p>
-                <div id="attendanceSegmentsList" class="attendance-segments-grid"></div>
-            </div>
-            <div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button></div>
+            <div class="modal-header"><div><h2 class="modal-title fs-5" id="attendanceAdditionalSegmentsTitle">Tramos adicionales</h2><small class="text-muted" id="attendanceAdditionalSegmentsSubtitle"></small></div><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
+            <div class="modal-body"><div class="row g-3" id="attendanceAdditionalSegmentsList"></div></div>
+            <div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Volver al detalle</button></div>
         </div>
     </div>
 </div>
@@ -1113,7 +1159,8 @@ document.addEventListener('DOMContentLoaded', () => {
                             <dt><i class="fa-solid fa-location-dot"></i> Lugar de salida</dt><dd id="matrixDetailExitLocation"></dd>
                             <dt><i class="fa-solid fa-circle-info"></i> Incidencias</dt><dd id="matrixDetailIncidents"></dd>
                         </dl>
-                        <div id="matrixDetailSegments" class="small mt-3 d-none" aria-live="polite"></div>
+                        <div class="alert alert-primary py-2 px-3 mt-3 mb-0 small d-none" id="matrixContinuedSegmentNotice" role="note"></div>
+                        <button type="button" class="btn btn-outline-primary btn-sm mt-3 d-none" id="matrixViewAdditionalSegments"><i class="fa-solid fa-list me-1" aria-hidden="true"></i>Ver tramos</button>
                         <?php if (is_admin()): ?><div class="attendance-manual-audit d-none" id="matrixManualAudit"><span><i class="fa-solid fa-shield-halved"></i></span><div><small>Última actualización administrativa</small><strong id="matrixManualAuditUser"></strong><time id="matrixManualAuditDate"></time><p class="attendance-manual-audit-reason d-none" id="matrixManualAuditReason"></p></div></div><?php endif; ?>
                     </section>
                     <?php if (is_admin()): ?>
@@ -1126,9 +1173,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     <button class="btn btn-outline-primary btn-sm d-none mb-3" type="button" id="matrixAdminMarkOpen"><i class="fa-solid fa-user-clock me-1"></i>Registrar marcación administrativa de hoy</button>
                     <form id="attendanceManualCorrectionForm" class="attendance-manual-form">
                         <input type="hidden" name="worker_id" id="matrixManualWorkerId"><input type="hidden" name="mark_date" id="matrixManualDate">
-                        <div class="attendance-manual-heading"><span><i class="fa-solid fa-user-clock"></i></span><div><strong>Corrección administrativa</strong><small>Seleccione la pareja de marcaciones que desea corregir. Los puntos de ruta se conservan.</small></div></div>
-                        <div class="alert alert-info small d-none" id="matrixContinuationEditNotice" role="status"></div>
-                        <div class="mb-3 d-none" id="matrixManualPairWrap"><label class="form-label fw-semibold" for="matrixManualPair">Tramo a corregir</label><select class="form-select" id="matrixManualPair"></select><small class="text-muted">La entrada y salida de cada opción pertenecen al mismo tramo.</small></div>
+                        <div class="attendance-manual-heading"><span><i class="fa-solid fa-user-clock"></i></span><div><strong>Corrección administrativa</strong><small>Actualice los datos de la asistencia.</small></div></div>
+                        <div class="mb-3 d-none" id="matrixManualPairWrap" hidden><label class="form-label fw-semibold" for="matrixManualPair">Tramo a corregir</label><select class="form-select" id="matrixManualPair"></select><small class="text-muted">La entrada y salida de cada opción pertenecen al mismo tramo.</small></div>
                         <input type="hidden" name="entry_mark_id" id="matrixManualEntryMarkId"><input type="hidden" name="exit_mark_id" id="matrixManualExitMarkId">
                         <fieldset class="attendance-result-choice"><legend>Resultado de asistencia</legend><div class="attendance-result-options">
                             <label class="attendance-result-option result-on-time" for="matrixManualResultPunctual"><input type="radio" name="attendance_result" id="matrixManualResultPunctual" value="puntual" required><span><i class="fa-solid fa-circle-check"></i><strong>Asistió sin incidencias</strong></span></label>
@@ -1172,7 +1218,6 @@ document.addEventListener('DOMContentLoaded', () => {
                             <div class="attendance-manual-location attendance-manual-project attendance-mark-input"><label class="form-label" for="matrixManualProject">Proyecto</label><select class="form-select select2-searchable" name="project_id" id="matrixManualProject" data-placeholder="Buscar proyecto" data-no-results="No se encontraron proyectos"><option value="">Sin proyecto</option><?php foreach ($correctionProjects as $project): ?><option value="<?= (int) $project['id'] ?>" <?= (int) $project['status'] === 1 ? '' : 'disabled' ?>><?= e($project['name']) ?></option><?php endforeach; ?></select></div>
                         </div>
                         <div class="attendance-manual-reason mt-2"><label class="form-label" for="matrixManualReason">Observación</label><textarea class="form-control" name="reason" id="matrixManualReason" rows="2" maxlength="500" required placeholder="Ej.: El servidor no estuvo disponible durante el ingreso."></textarea></div>
-                        <button class="btn btn-success btn-sm attendance-add-segment-trigger d-none" type="button" id="matrixAddSegmentOpen"><i class="fa-solid fa-plus me-1"></i>Agregar otro tramo</button>
                     </form>
                     <form id="attendanceLaborRegimeForm" class="attendance-labor-regime-form">
                         <div class="attendance-manual-heading"><span><i class="fa-solid fa-user-gear"></i></span><div><strong>Corregir régimen laboral</strong><small>Regular interrumpe el ciclo; 21×7 lo inicia o continúa. Las marcaciones se conservan.</small></div></div>
@@ -1193,33 +1238,6 @@ document.addEventListener('DOMContentLoaded', () => {
     </div>
 </div>
 <?php if (is_admin()): ?>
-<div class="modal fade" id="attendanceAddSegmentModal" tabindex="-1" aria-labelledby="attendanceAddSegmentTitle" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
-        <form class="modal-content" id="attendanceAddSegmentForm">
-            <div class="modal-header">
-                <div><h2 class="modal-title fs-5" id="attendanceAddSegmentTitle">Agregar otro tramo</h2><small class="text-muted" id="addSegmentWorkerLabel"></small></div>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
-            </div>
-            <div class="modal-body">
-                <input type="hidden" name="worker_id" id="addSegmentWorkerId">
-                <input type="hidden" name="work_date" id="addSegmentWorkDate">
-                <p class="text-muted small">Registre una nueva entrada y su salida, posteriores a la última salida. Las marcaciones anteriores se conservan.</p>
-                <div class="alert alert-warning d-none" id="addSegmentClosedReportWarning">Este mes tiene un cierre. Al guardar, el reporte se actualizará y deberá cerrarse nuevamente.</div>
-                <div class="row g-3">
-                    <div class="col-sm-6"><label class="form-label" for="addSegmentEntryTime">Nueva entrada</label><input class="form-control" type="time" name="entry_time" id="addSegmentEntryTime" required></div>
-                    <div class="col-sm-6"><label class="form-label" for="addSegmentExitTime">Nueva salida</label><input class="form-control" type="time" name="exit_time" id="addSegmentExitTime" required></div>
-                    <div class="col-12"><label class="form-check-label"><input class="form-check-input me-2" type="checkbox" name="exit_next_day" value="1" id="addSegmentExitNextDay">La salida fue al día siguiente</label></div>
-                    <div class="col-12"><label class="form-label" for="addSegmentSchedule">Horario</label><select class="form-select" name="schedule_id" id="addSegmentSchedule" required><option value="">Seleccione un horario</option><?php foreach ($adminMarkSchedules as $schedule): ?><option value="<?= (int) $schedule['id'] ?>"><?= e($schedule['name']) ?></option><?php endforeach; ?></select></div>
-                    <div class="col-sm-6"><label class="form-label" for="addSegmentEntryLocation">Lugar de entrada</label><select class="form-select" name="entry_location_id" id="addSegmentEntryLocation" required><option value="">Seleccione un lugar</option><?php foreach ($attendanceLocations as $location): ?><option value="<?= (int) $location['id'] ?>"><?= e($location['name']) ?></option><?php endforeach; ?></select></div>
-                    <div class="col-sm-6"><label class="form-label" for="addSegmentExitLocation">Lugar de salida</label><select class="form-select" name="exit_location_id" id="addSegmentExitLocation" required><option value="">Seleccione un lugar</option><?php foreach ($attendanceLocations as $location): ?><option value="<?= (int) $location['id'] ?>"><?= e($location['name']) ?></option><?php endforeach; ?></select></div>
-                    <div class="col-12"><label class="form-label" for="addSegmentProject">Proyecto</label><select class="form-select" name="project_id" id="addSegmentProject"><option value="">Sin proyecto</option><?php foreach ($correctionProjects as $project): ?><option value="<?= (int) $project['id'] ?>" <?= (int) $project['status'] === 1 ? '' : 'disabled' ?>><?= e($project['name']) ?></option><?php endforeach; ?></select></div>
-                    <div class="col-12"><label class="form-label" for="addSegmentReason">Motivo</label><textarea class="form-control" name="reason" id="addSegmentReason" maxlength="500" rows="2" required placeholder="Explique por qué se registra este tramo administrativamente."></textarea></div>
-                </div>
-            </div>
-            <div class="modal-footer"><button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-success" type="submit"><i class="fa-solid fa-floppy-disk me-1"></i>Guardar tramo</button></div>
-        </form>
-    </div>
-</div>
 <div class="modal fade" id="attendanceAdminMarkModal" tabindex="-1" aria-labelledby="attendanceAdminMarkTitle" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable admin-mark-dialog">
         <form class="modal-content admin-mark-modal" id="attendanceAdminMarkForm">

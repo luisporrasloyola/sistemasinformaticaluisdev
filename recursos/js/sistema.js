@@ -2,6 +2,211 @@ const BASE_URL = window.APP_URL || window.location.origin;
 const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
 const personalServiceUrl = (file) => `${window.personalServiceBase || BASE_URL + "/servicios"}/${file}`;
 
+document.querySelectorAll('.report-daily-result').forEach(select => {
+    let savedValue = select.value;
+    select.addEventListener('change', async () => {
+        const body = new FormData();
+        body.append('csrf_token', csrf);
+        body.append('worker_id', select.dataset.workerId);
+        body.append('work_date', select.dataset.workDate);
+        body.append('attendance_result', select.value);
+        select.disabled = true;
+        try {
+            const response = await fetch(`${BASE_URL}/servicios/control_personal/guardar_estado_reporte.php`, {method:'POST',body});
+            const result = await response.json();
+            if (result.needs_marks) {
+                const form = document.getElementById('reportNewAttendanceForm');
+                const modal = document.getElementById('reportNewAttendanceModal');
+                if (!form || !modal || !window.bootstrap) throw new Error('No se pudo abrir el registro de asistencia.');
+                form.reset();
+                form.elements.worker_id.value = select.dataset.workerId;
+                form.elements.mark_date.value = select.dataset.workDate;
+                form.elements.attendance_result.value = select.value;
+                document.getElementById('reportNewAttendanceDate').textContent = select.dataset.workDate.split('-').reverse().join('/');
+                select.value = savedValue;
+                select.disabled = false;
+                bootstrap.Modal.getOrCreateInstance(modal).show();
+                return;
+            }
+            if (!response.ok || !result.ok) throw new Error(result.message || 'No se pudo guardar el estado.');
+            savedValue = select.value;
+            window.location.reload();
+        } catch (error) {
+            select.value = savedValue;
+            if (window.Swal) await Swal.fire('Atención', error.message || 'No se pudo guardar el estado.', 'warning');
+            else alert(error.message || 'No se pudo guardar el estado.');
+            select.disabled = false;
+        }
+    });
+});
+
+const reportNewAttendanceForm = document.getElementById('reportNewAttendanceForm');
+if (reportNewAttendanceForm) {
+    const exit = reportNewAttendanceForm.elements.exit_time;
+    const exitLocation = reportNewAttendanceForm.elements.exit_location_id;
+    const syncExit = () => { exitLocation.required = !!exit.value; };
+    exit.addEventListener('input', syncExit);
+    exit.addEventListener('change', syncExit);
+    reportNewAttendanceForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        syncExit();
+        if (!reportNewAttendanceForm.reportValidity()) return;
+        const button = reportNewAttendanceForm.querySelector('button[type="submit"]');
+        const body = new FormData(reportNewAttendanceForm);
+        body.append('csrf_token', csrf);
+        button.disabled = true;
+        try {
+            const response = await fetch(`${BASE_URL}/servicios/control_personal/guardar_marcacion_manual.php`, {method:'POST',body});
+            const result = await response.json();
+            if (!response.ok || !result.ok) throw new Error(result.message || 'No se pudo registrar la asistencia.');
+            window.location.reload();
+        } catch (error) {
+            if (window.Swal) await Swal.fire('Atención', error.message || 'No se pudo registrar la asistencia.', 'warning');
+            else alert(error.message || 'No se pudo registrar la asistencia.');
+            button.disabled = false;
+        }
+    });
+}
+
+// Sincroniza la altura de cada tramo entre las cinco columnas del reporte.
+(() => {
+    const table = document.querySelector('.attendance-daily-grid');
+    if (!table) return;
+    let pending = false;
+    const align = () => {
+        pending = false;
+        table.querySelectorAll('tbody tr').forEach(row => {
+            const groups = [
+                row.querySelectorAll('.report-segment-location.is-entry .report-pair-location'),
+                row.querySelectorAll('.report-segment-location.is-exit .report-pair-location'),
+                row.querySelectorAll('.report-segment-time.is-entry .report-pair-mark'),
+                row.querySelectorAll('.report-segment-time.is-exit .report-pair-mark'),
+                row.querySelectorAll('.report-segment-duration .report-pair-duration')
+            ];
+            const projects = row.querySelectorAll('.report-design-project .report-pair-project');
+            if (projects.length) groups.push(projects);
+            const count = groups[0].length;
+            if (count < 2 || groups.some(group => group.length !== count)) return;
+            groups.forEach(group => group.forEach(item => { item.style.height = ''; }));
+            for (let i = 0; i < count; i++) {
+                const height = Math.ceil(Math.max(...groups.map(group => group[i].getBoundingClientRect().height)));
+                groups.forEach(group => { group[i].style.height = `${height}px`; });
+            }
+        });
+    };
+    const schedule = () => { if (!pending) { pending = true; requestAnimationFrame(align); } };
+    window.addEventListener('resize', schedule, {passive: true});
+    document.fonts?.ready.then(schedule);
+    schedule();
+})();
+
+document.querySelectorAll('.report-correct-boundary-exit').forEach(button => {
+    button.addEventListener('click', async () => {
+        const date = button.dataset.workDate.split('-').reverse().join('/');
+        const time = prompt(`Ingrese la hora real de salida del ${date} (HH:MM). Esto actualiza el tramo y las fechas posteriores.`);
+        if (time === null) return;
+        if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time.trim())) {
+            alert('Ingrese una hora válida, por ejemplo 18:30.');
+            return;
+        }
+        const body = new FormData();
+        body.append('csrf_token', csrf);
+        body.append('worker_id', button.dataset.workerId);
+        body.append('mark_id', button.dataset.markId);
+        body.append('work_date', button.dataset.workDate);
+        body.append('time', time.trim());
+        button.disabled = true;
+        try {
+            const response = await fetch(`${BASE_URL}/servicios/control_personal/guardar_hora_reporte.php`, {method: 'POST', body});
+            const result = await response.json();
+            if (!response.ok || !result.ok) throw new Error(result.message || 'No se pudo corregir la salida.');
+            window.location.reload();
+        } catch (error) {
+            alert(error.message || 'No se pudo corregir la salida.');
+            button.disabled = false;
+        }
+    });
+});
+
+document.querySelectorAll('.report-edit-mark-time').forEach(input => {
+    const original = input.value;
+    let saving = false;
+    input.title = 'Cambie la hora y pulse Enter o salga del campo para guardar.';
+    const saveTime = async () => {
+        if (saving) return;
+        if (!input.value || input.value === original) { input.value = original; return; }
+        saving = true;
+        const body = new FormData();
+        body.append('csrf_token', csrf);
+        body.append('worker_id', input.dataset.workerId);
+        body.append('mark_id', input.dataset.markId);
+        body.append('work_date', input.dataset.workDate);
+        body.append('time', input.value);
+        input.disabled = true;
+        try {
+            const response = await fetch(`${BASE_URL}/servicios/control_personal/guardar_hora_reporte.php`, {method:'POST', body});
+            const result = await response.json();
+            if (!response.ok || !result.ok) throw new Error(result.message || 'No se pudo guardar la hora.');
+            window.location.reload();
+        } catch (error) {
+            input.value = original;
+            alert(error.message || 'No se pudo guardar la hora.');
+            input.disabled = false;
+            saving = false;
+        }
+    };
+    input.addEventListener('blur', saveTime);
+    input.addEventListener('keydown', event => {
+        if (event.key === 'Enter') { event.preventDefault(); saveTime(); }
+        if (event.key === 'Escape') { input.value = original; input.blur(); }
+    });
+});
+
+document.querySelectorAll('.report-daily-location').forEach(select => {
+    let savedValue = select.value;
+    select.addEventListener('change', async () => {
+        const body = new FormData();
+        body.append('csrf_token', csrf);
+        body.append('worker_id', select.dataset.workerId);
+        body.append('work_date', select.dataset.workDate);
+        body.append('entry_mark_id', select.dataset.entryMarkId);
+        body.append('mark_type', select.dataset.markType);
+        body.append('location_id', select.value);
+        select.disabled = true;
+        try {
+            const response = await fetch(`${BASE_URL}/servicios/control_personal/guardar_lugar_diario_reporte.php`, {method:'POST', body});
+            const result = await response.json();
+            if (!response.ok || !result.ok) throw new Error(result.message || 'No se pudo guardar el lugar.');
+            savedValue = select.value;
+        } catch (error) {
+            select.value = savedValue;
+            alert(error.message || 'No se pudo guardar el lugar.');
+        } finally { select.disabled = false; }
+    });
+});
+
+document.querySelectorAll('.report-segment-project').forEach(select => {
+    let savedValue = select.value;
+    select.addEventListener('change', async () => {
+        const body = new FormData();
+        body.append('csrf_token', csrf);
+        body.append('worker_id', select.dataset.workerId);
+        body.append('work_date', select.dataset.workDate);
+        body.append('entry_mark_id', select.dataset.entryMarkId);
+        body.append('project_id', select.value);
+        select.disabled = true;
+        try {
+            const response = await fetch(`${BASE_URL}/servicios/control_personal/guardar_proyecto_tramo_reporte.php`, {method: 'POST', body});
+            const result = await response.json();
+            if (!response.ok || !result.ok) throw new Error(result.message || 'No se pudo guardar el proyecto.');
+            savedValue = select.value;
+        } catch (error) {
+            select.value = savedValue;
+            alert(error.message || 'No se pudo guardar el proyecto.');
+        } finally { select.disabled = false; }
+    });
+});
+
 document.querySelectorAll('.report-daily-project').forEach(select => {
     let savedValue = select.value;
     select.addEventListener('change', async () => {
@@ -494,16 +699,17 @@ if (hourAdjustmentToolbar) {
     const update = () => {
         scheduled = false;
         const box = wrapper.getBoundingClientRect();
+        const tableBox = table.getBoundingClientRect();
         const original = header.getBoundingClientRect();
-        const left = Math.max(0, box.left);
+        const left = Math.max(0, box.left, tableBox.left);
         const right = Math.min(window.innerWidth, box.right);
         const visible = original.top < 0 && box.bottom > original.height && right > left;
         floating.hidden = !visible;
         if (!visible) return;
         floating.style.left = `${left}px`;
         floating.style.width = `${right - left}px`;
-        clone.style.width = `${table.getBoundingClientRect().width}px`;
-        clone.style.transform = `translateX(${table.getBoundingClientRect().left - left}px)`;
+        clone.style.width = `${tableBox.width}px`;
+        clone.style.transform = `translateX(${tableBox.left - left}px)`;
         originalCells.forEach((cell, index) => { columns.children[index].style.width = `${cell.getBoundingClientRect().width}px`; });
     };
     const schedule = () => { if (!scheduled) { scheduled = true; requestAnimationFrame(update); } };
@@ -790,7 +996,7 @@ function initAttendanceMatrixDetail() {
                 syncAdminLaborRegime();
                 adminMarkForm.querySelector('[name="attendance_result"][value="puntual"]').checked = true;
                 syncAdminMarkResult();
-                document.getElementById('adminMarkStatus').innerHTML = `<span class="badge ${hasOpen ? 'text-bg-primary' : 'text-bg-secondary'}">${hasOpen ? 'Tramo abierto' : 'Puede iniciar otro tramo'}</span><span class="badge text-bg-light">${Number(context.completed_segments || 0)} tramo(s) cerrados</span>`;
+                document.getElementById('adminMarkStatus').innerHTML = `<span class="badge ${hasOpen ? 'text-bg-primary' : 'text-bg-secondary'}">${hasOpen ? 'Entrada abierta' : 'Puede registrar una entrada'}</span>`;
                 modalElement.addEventListener('hidden.bs.modal', () => bootstrap.Modal.getOrCreateInstance(adminMarkModalElement).show(), { once: true });
                 modal.hide();
             } catch (error) {
@@ -1016,8 +1222,36 @@ function initAttendanceMatrixDetail() {
                 const pair = pairs[Number(fields.manualPair.value)] || pairs[0];
                 fields.manualEntryMarkId.value = String(pair.entry_mark_id);
                 fields.manualExitMarkId.value = pair.exit_mark_id ? String(pair.exit_mark_id) : '';
-                fields.manualEntry.value = pair.entry_time || '';
-                fields.manualExit.value = pair.exit_time || '';
+                const viewedDate = manualForm?._viewedCell?.dataset.dateIso || cell.dataset.dateIso;
+                const continuedEntry = !!pair.entry_date && pair.entry_date < viewedDate;
+                const continuationNotice = document.getElementById('matrixContinuedSegmentNotice');
+                if (continuationNotice) {
+                    continuationNotice.classList.toggle('d-none', !continuedEntry);
+                    continuationNotice.replaceChildren();
+                    if (continuedEntry) {
+                        let displayedPairs = [];
+                        try { displayedPairs = JSON.parse(manualForm?._viewedCell?.dataset.segmentPairs || '[]'); } catch (_) { /* Sin detalle disponible. */ }
+                        const displayedPair = displayedPairs.find(item => Number(item.entry_mark_id) === Number(pair.entry_mark_id));
+                        const visibleStart = displayedPair?.visible_start || viewedDate;
+                        const startLine = document.createElement('div');
+                        startLine.textContent = `Este tramo comenzó: ${visibleStart.split('-').reverse().join('/')}.`;
+                        const endLine = document.createElement('div');
+                        endLine.textContent = pair.exit_mark_id && pair.exit_date
+                            ? `Este tramo finalizó el ${pair.exit_date.split('-').reverse().join('/')} a las ${pair.exit_time}.`
+                            : 'Este tramo aún no tiene salida registrada.';
+                        continuationNotice.append(startLine, endLine);
+                    }
+                }
+                fields.manualEntry.dataset.actualTime = pair.entry_time || '';
+                fields.manualEntry.value = continuedEntry ? '00:00' : (pair.entry_time || '');
+                fields.manualEntry.readOnly = continuedEntry;
+                fields.manualEntry.title = continuedEntry ? 'Inicio de esta fecha; la entrada real pertenece a un día anterior.' : '';
+                const continuedExit = !!pair.exit_date && pair.exit_date > viewedDate;
+                fields.manualExit.dataset.actualTime = pair.exit_time || '';
+                fields.manualExit.type = continuedExit ? 'text' : 'time';
+                fields.manualExit.value = continuedExit ? '24:00' : (pair.exit_time || '');
+                fields.manualExit.readOnly = continuedExit;
+                fields.manualExit.title = continuedExit ? 'Fin de esta fecha; la salida real pertenece a un día posterior.' : '';
                 if (exitDay) exitDay.value = pair.exit_mark_id && pair.exit_next_day ? '1' : '0';
                 const tomorrow = new Date(`${pair.entry_date}T12:00:00`);
                 tomorrow.setDate(tomorrow.getDate() + 1);
@@ -1032,7 +1266,12 @@ function initAttendanceMatrixDetail() {
                 fields.manualEntryLocation.value = String(pair.entry_location_id || '');
                 fields.manualExitLocation.value = String(pair.exit_location_id || '');
                 const dayProject = manualForm?._viewedCell?.dataset.dailyProjectId;
-                fields.manualProject.value = dayProject !== undefined && dayProject !== ''
+                let displayedProjectPairs = [];
+                try { displayedProjectPairs = JSON.parse(manualForm?._viewedCell?.dataset.segmentPairs || '[]'); } catch (_) { /* Sin corrección por tramo. */ }
+                const displayedProjectPair = displayedProjectPairs.find(item => Number(item.entry_mark_id) === Number(pair.entry_mark_id));
+                fields.manualProject.value = displayedProjectPair?.project_corrected
+                    ? String(displayedProjectPair.entry_project_id || '')
+                    : dayProject !== undefined && dayProject !== ''
                     ? (dayProject === '0' ? '' : dayProject)
                     : String(pair.project_id || '');
                 const fullDate = (date) => (date || '').split('-').reverse().join('/');
@@ -1061,6 +1300,72 @@ function initAttendanceMatrixDetail() {
             }
         }
     };
+    const additionalSegmentsButton = document.getElementById('matrixViewAdditionalSegments');
+    const additionalSegmentsElement = document.getElementById('attendanceAdditionalSegmentsModal');
+    additionalSegmentsButton?.addEventListener('click', () => {
+        const pairs = additionalSegmentsButton._pairs || [];
+        const list = document.getElementById('attendanceAdditionalSegmentsList');
+        if (!additionalSegmentsElement || !list || pairs.length < 2) return;
+        list.replaceChildren();
+        const formatStamp = stamp => {
+            if (!stamp) return 'Sin salida registrada';
+            const [date, time = ''] = stamp.split(' ');
+            return `${date.split('-').reverse().join('/')} ${time.slice(0, 5)}`;
+        };
+        const finalExits = [];
+        pairs.slice(1).forEach((pair, index) => {
+            const viewedDate = additionalSegmentsButton._date || '';
+            const entryDate = (pair.entry_at || '').slice(0, 10);
+            const exitDate = (pair.exit_at || '').slice(0, 10);
+            const continuedFromEarlier = !!entryDate && entryDate < viewedDate;
+            const continuesAfter = !!exitDate && exitDate > viewedDate;
+            const dateLabel = viewedDate.split('-').reverse().join('/');
+            const entryLabel = continuedFromEarlier ? `${dateLabel} 00:00` : formatStamp(pair.entry_at);
+            const exitLabel = continuesAfter ? `${dateLabel} 24:00` : formatStamp(pair.exit_at);
+            const column = document.createElement('div');
+            column.className = 'col-12 col-md-6';
+            const card = document.createElement('div');
+            card.className = 'border rounded-3 p-3 h-100';
+            const title = document.createElement('strong');
+            title.className = 'd-block text-primary mb-2';
+            title.textContent = `Tramo ${index + 2}${pair.exit_at ? '' : ' · En curso'}`;
+            card.append(title);
+            [['Proyecto', pair.entry_project_name || 'Sin proyecto'], ['Entrada', entryLabel], ['Lugar de entrada', pair.entry_location || '-'],
+             ['Trabajó hasta', exitLabel], [continuesAfter ? 'Lugar de salida final' : 'Lugar de salida', pair.exit_location || '-']].forEach(([label, value]) => {
+                const line = document.createElement('div');
+                line.className = 'mb-2';
+                const caption = document.createElement('small');
+                caption.className = 'd-block text-muted';
+                caption.textContent = label;
+                const text = document.createElement('span');
+                text.textContent = value;
+                line.append(caption, text);
+                card.append(line);
+            });
+            if (continuesAfter) {
+                finalExits.push(`Salida final: ${formatStamp(pair.exit_at)}`);
+            }
+            column.append(card);
+            list.append(column);
+        });
+        if (finalExits.length) {
+            const column = document.createElement('div');
+            column.className = 'col-12';
+            const ribbon = document.createElement('div');
+            ribbon.className = 'alert alert-primary py-2 px-3 mb-0 small text-center fw-semibold';
+            finalExits.forEach(message => {
+                const line = document.createElement('div');
+                line.textContent = message;
+                ribbon.append(line);
+            });
+            column.append(ribbon);
+            list.append(column);
+        }
+        document.getElementById('attendanceAdditionalSegmentsSubtitle').textContent = additionalSegmentsButton._subtitle || '';
+        modalElement.addEventListener('hidden.bs.modal', () => bootstrap.Modal.getOrCreateInstance(additionalSegmentsElement).show(), {once: true});
+        additionalSegmentsElement.addEventListener('hidden.bs.modal', () => modal.show(), {once: true});
+        modal.hide();
+    });
     let detailOpenSequence = 0;
     const openDetail = async (cell, viewedCell = null, selectedEntryId = 0) => {
         const openRequest = ++detailOpenSequence;
@@ -1068,22 +1373,21 @@ function initAttendanceMatrixDetail() {
             try {
                 const pairs = JSON.parse(cell.dataset.segmentPairs || '[]');
                 const pair = pairs.find((item) => Number(item.entry_mark_id) === Number(selectedEntryId)) || pairs[0];
-                if (!pair) throw new Error('No se encontró el tramo de esta fecha. Actualice el dashboard.');
+                if (!pair) throw new Error('No se encontró la marcación de esta fecha. Actualice el dashboard.');
                 const sourceDate = pair.work_date || pair.entry_at.slice(0, 10);
                 let source = Array.from(document.querySelectorAll('.js-attendance-matrix-cell')).find((item) =>
                     item.dataset.workerId === cell.dataset.workerId && item.dataset.dateIso === sourceDate);
                 if (!source) {
                     const url = new URL(window.location.href);
-                    url.search = new URLSearchParams({ desde: sourceDate, hasta: sourceDate,
-                        empresa_id: '0', trabajador_id: cell.dataset.workerId, refresh_totals: '1' }).toString();
-                    const response = await fetch(url, { cache: 'no-store' });
+                    url.search = new URLSearchParams({desde:sourceDate,hasta:sourceDate,empresa_id:'0',trabajador_id:cell.dataset.workerId,refresh_totals:'1'}).toString();
+                    const response = await fetch(url, {cache:'no-store'});
                     if (!response.ok) throw new Error('No se pudo cargar la jornada de inicio.');
                     const sourceDocument = new DOMParser().parseFromString(await response.text(), 'text/html');
                     source = Array.from(sourceDocument.querySelectorAll('.js-attendance-matrix-cell')).find((item) =>
                         item.dataset.workerId === cell.dataset.workerId && item.dataset.dateIso === sourceDate);
                 }
                 if (openRequest !== detailOpenSequence) return;
-                if (!source || source.dataset.manualEnabled !== '1') throw new Error('No se pudo habilitar la corrección de la jornada de inicio. Abra esa fecha para revisar su estado.');
+                if (!source || source.dataset.manualEnabled !== '1') throw new Error('No se pudo habilitar la corrección de la jornada de inicio.');
                 return openDetail(source, cell, pair.entry_mark_id);
             } catch (error) {
                 if (openRequest === detailOpenSequence) Swal.fire('Atención', error.message, 'warning');
@@ -1102,12 +1406,8 @@ function initAttendanceMatrixDetail() {
         if (manualForm) manualForm._viewedCell = viewedCell || cell;
         updateManualFieldHighlights();
         fields.date.textContent = (viewedCell || cell).dataset.date || '';
-        const continuationNotice = document.getElementById('matrixContinuationEditNotice');
-        if (continuationNotice) {
-            continuationNotice.classList.toggle('d-none', !viewedCell);
-            continuationNotice.textContent = viewedCell
-                ? `Fecha consultada: ${viewedCell.dataset.date}. El proyecto seleccionado se aplicará a esta fecha; las correcciones de marcaciones afectan al tramo original del ${cell.dataset.date}.` : '';
-        }
+        const continuationNotice = document.getElementById('matrixContinuedSegmentNotice');
+        if (continuationNotice) { continuationNotice.classList.add('d-none'); continuationNotice.textContent = ''; }
         fields.worker.textContent = cell.dataset.worker || '';
         fields.company.textContent = cell.dataset.company || 'Sin empresa';
         const code = cell.dataset.code || '-';
@@ -1116,6 +1416,15 @@ function initAttendanceMatrixDetail() {
         fields.status.textContent = isExtraDay ? (cell.dataset.status || 'Día Extra') : (({ A: 'Asistió', T: 'Tarde', F: 'Faltó' })[summaryCode] || cell.dataset.status || 'Sin marcaciones');
         fields.entry.textContent = cell.dataset.entry || '-';
         fields.exit.textContent = cell.dataset.exit || '-';
+        if (additionalSegmentsButton) {
+            let additionalPairs = [];
+            try { additionalPairs = JSON.parse((viewedCell || cell).dataset.segmentPairs || '[]'); } catch (_) { /* Sin tramos disponibles. */ }
+            additionalPairs.sort((a, b) => String(a.entry_at || '').localeCompare(String(b.entry_at || '')) || Number(a.entry_mark_id || 0) - Number(b.entry_mark_id || 0));
+            additionalSegmentsButton._pairs = additionalPairs;
+            additionalSegmentsButton._date = (viewedCell || cell).dataset.dateIso || '';
+            additionalSegmentsButton._subtitle = `${cell.dataset.worker || ''} · ${(viewedCell || cell).dataset.date || ''}`;
+            additionalSegmentsButton.classList.toggle('d-none', additionalPairs.filter(pair => pair.entry_at && pair.exit_at).length < 2);
+        }
         const segmentsPanel = document.getElementById('matrixDetailSegments');
         if (segmentsPanel) {
             segmentsPanel.replaceChildren();
@@ -1160,7 +1469,14 @@ function initAttendanceMatrixDetail() {
         if (fields.manualWorkerId) {
             fields.manualWorkerId.value = cell.dataset.workerId || '';
             fields.manualDate.value = cell.dataset.dateIso || '';
+            fields.manualEntry.readOnly = false;
+            fields.manualEntry.title = '';
+            fields.manualEntry.dataset.actualTime = '';
             fields.manualEntry.value = cell.dataset.entry && cell.dataset.entry !== '-' ? cell.dataset.entry : '';
+            fields.manualExit.type = 'time';
+            fields.manualExit.readOnly = false;
+            fields.manualExit.title = '';
+            fields.manualExit.dataset.actualTime = '';
             fields.manualExit.value = cell.dataset.exit && cell.dataset.exit !== '-' ? cell.dataset.exit : '';
             fields.manualSchedule.textContent = cell.dataset.markedScheduleLabel || 'Sin horario registrado';
             fields.manualScheduleSelect.value = Number(cell.dataset.markedScheduleId) > 0 ? cell.dataset.markedScheduleId : (cell.dataset.scheduleId || '');
@@ -1257,7 +1573,7 @@ function initAttendanceMatrixDetail() {
 
         manualInitialSnapshot = JSON.stringify(manualSnapshot());
         modal.show();
-        if (fields.manualPair) {
+        if (fields.manualPair && manualAllowed) {
             fields.manualPair.disabled = false;
             loadCorrectionPairs(cell, selectedEntryId);
         }
@@ -1385,6 +1701,13 @@ function initAttendanceMatrixDetail() {
             }
             const button = laborRegimeForm.querySelector('button[type="submit"]');
             const body = new FormData(manualForm);
+            // 00:00 solo representa el límite del día, no es una nueva marcación.
+            if (!fields.manualEntry.disabled && fields.manualEntry.readOnly && fields.manualEntry.dataset.actualTime) {
+                body.set('entry_time', fields.manualEntry.dataset.actualTime);
+            }
+            if (!fields.manualExit.disabled && fields.manualExit.readOnly && fields.manualExit.dataset.actualTime) {
+                body.set('exit_time', fields.manualExit.dataset.actualTime);
+            }
             const viewedDate = manualForm._viewedCell?.dataset.dateIso || selectedCell?.dataset.dateIso || '';
             body.set('project_view_date', viewedDate);
             const originalProject = manualInitialSnapshot ? JSON.parse(manualInitialSnapshot).find(item => item[0] === 'matrixManualProject') : null;

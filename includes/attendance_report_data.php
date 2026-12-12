@@ -9,6 +9,9 @@ require_once __DIR__ . '/attendance_report_hours.php';
 require_once __DIR__ . '/attendance_holiday_double.php';
 require_once __DIR__ . '/attendance_extra_day_dates.php';
 require_once __DIR__ . '/attendance_segment_time.php';
+require_once __DIR__ . '/attendance_daily_segment_locations.php';
+require_once __DIR__ . '/attendance_daily_segment_projects.php';
+require_once __DIR__ . '/attendance_daily_result_overrides.php';
 require_once __DIR__ . '/attendance_segment_overtime.php';
 require_once __DIR__ . '/attendance_report_period.php';
 
@@ -32,6 +35,7 @@ function attendance_report_visible_rows(array $rows): array
         || !empty($row['calendar_event_type'])
         || !empty($row['segment_worked'])
         || !empty($row['mark_pairs'])
+        || !empty($row['purchased_day'])
     ));
 }
 
@@ -60,6 +64,27 @@ function attendance_report_trips_by_date(array $trips): array
     }
     unset($dayTrips);
     return $byDate;
+}
+
+/** Vincula cada desplazamiento únicamente al tramo que contiene su inicio. */
+function attendance_report_trips_by_pair(array $trips, array $pairs): array
+{
+    $grouped = [];
+    $unmatched = [];
+    foreach ($trips as $trip) {
+        $started = (string) ($trip['started_at'] ?? '');
+        $match = null;
+        foreach ($pairs as $pair) {
+            $entry = (string) ($pair['entry_at'] ?? '');
+            $exit = (string) ($pair['exit_at'] ?? '');
+            if ($started !== '' && $entry !== '' && $started >= $entry && ($exit === '' || $started < $exit)) {
+                if ($match === null || $entry > (string) $match['entry_at']) $match = $pair;
+            }
+        }
+        if ($match && !empty($match['entry_mark_id'])) $grouped[(int) $match['entry_mark_id']][] = $trip;
+        else $unmatched[] = $trip;
+    }
+    return ['pairs' => $grouped, 'unmatched' => $unmatched];
 }
 
 function attendance_report_rest_justifications_available(): bool
@@ -434,6 +459,8 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
         $segmentRecords = attendance_segment_records_for_period(db(), array_column($workers, 'id'), $dateFrom, $dateTo);
         $segmentTotals = attendance_segment_daily_totals($segmentRecords, $scheduleDaysBySchedule);
         $segmentPairsByDay = attendance_segment_pairs_by_day($segmentRecords, $segmentTotals);
+        attendance_apply_daily_segment_locations($segmentPairsByDay, attendance_daily_segment_locations(db(), array_column($workers, 'id'), $dateFrom, $dateTo));
+        attendance_apply_daily_segment_projects($segmentPairsByDay, attendance_daily_segment_projects(db(), array_column($workers, 'id'), $dateFrom, $dateTo));
         foreach ($segmentRecords as $record) {
             if (empty($record['exit_at'])) continue;
             $cursor = (string) $record['entry_at'];
@@ -463,9 +490,10 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
     }
 
     $marksByWorkerAndDateAndAssignment = [];
+    $latestEntryProjectByWorkerAndDate = [];
     $quickAssignmentIds = [];
     $markParams = ['date_from' => $dateFrom, 'date_to' => $dateTo];
-    $markSql = 'SELECT am.assignment_id, am.worker_id, am.mark_date, am.mark_type, am.mark_time, am.marked_at, am.project_id, am.schedule_id,
+    $markSql = 'SELECT am.id, am.location_id, am.assignment_id, am.worker_id, am.mark_date, am.mark_type, am.mark_time, am.marked_at, am.project_id, am.schedule_id,
         am.schedule_status, am.final_status, am.observations, am.location_status,
         audit.reason AS administrative_reason, actor.name AS administrative_actor,
         l.name AS mark_location, p.name AS mark_project
@@ -487,6 +515,11 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
         $reportWorkerId = (int) $mark['worker_id'];
         $reportMarkDate = (string) $mark['mark_date'];
         $reportAssignmentId = (int) $mark['assignment_id'];
+        // Una nueva entrada puede tener otro proyecto; la primera entrada sigue
+        // siendo la referencia para asistencia, pero no para el proyecto actual.
+        if ($mark['mark_type'] === 'entrada' && (int) ($mark['project_id'] ?? 0) > 0 && trim((string) ($mark['mark_project'] ?? '')) !== '') {
+            $latestEntryProjectByWorkerAndDate[$reportWorkerId][$reportMarkDate] = (string) $mark['mark_project'];
+        }
         if ((int) ($mark['project_id'] ?? 0) > 0) {
             $quickKey = $reportWorkerId . '|' . $reportMarkDate;
             if (!isset($quickAssignmentIds[$quickKey])) {
@@ -556,6 +589,7 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
     $latestManualComments = [];
     }
 
+    $dailyResultOverrides = attendance_daily_result_overrides(db(), array_column($workers, 'id'), $dateFrom, $dateTo);
     $manualDayOverrides = [];
     try {
         $overrideParams = ['date_from' => $dateFrom, 'date_to' => $dateTo];
@@ -937,6 +971,11 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 ]));
                 $observation = $observations ? implode(' · ', array_unique($observations)) : '-';
             }
+            $manualResult = $dailyResultOverrides[$id][$date] ?? null;
+            if (!$manualOverride && $eventType === '' && !$laborCycle && ($entry || $exit || $activeSegmentDay) && in_array($manualResult, ['puntual','tardanza'], true)) {
+                $stateKey = $manualResult === 'puntual' ? 'attended' : 'late';
+                if ($manualResult === 'puntual') $lateMinutes = 0;
+            }
             $state = attendance_report_state($stateKey);
             $journey = attendance_report_journey_state($journeyKey);
             $entryLocation = $manualOverride ? '-' : (string) ($entry['mark_location'] ?? '-');
@@ -965,7 +1004,10 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 'tolerance_minutes' => $hasSchedule ? max(0,(int)($scheduleDay['tolerance_minutes'] ?? 0)) : null,
                 'location' => $journeyLocations,
                 'entry_location' => $entryLocation, 'exit_location' => $exitLocation,
+                'entry_mark_id' => (int) ($entry['id'] ?? 0), 'exit_mark_id' => (int) ($exit['id'] ?? 0),
+                'entry_location_id' => (int) ($entry['location_id'] ?? 0), 'exit_location_id' => (int) ($exit['location_id'] ?? 0),
                 'state_key' => $extraDay && !$entry && !$exit ? 'extra_day' : $stateKey,
+                'manual_absence' => (bool) $manualOverride,
                 'state_code' => $extraDay ? 'DE' . $extraDayNumber : ($laborCycle && !$manualOverride && (($entry || $exit) || (($eventType === '' || $eventType === 'rest') && ($laborCycle['rest'] || $laborCycle['transition']))) ? $laborCycle['code'] : $state['code']),
                 'state_label' => $extraDay ? 'Día Extra ' . $extraDayNumber : ($laborCycle && !$manualOverride && (($entry || $exit) || (($eventType === '' || $eventType === 'rest') && ($laborCycle['rest'] || $laborCycle['transition'])))
                     ? ('Régimen 21×7 · ' . $laborCycle['code'] . ($entry || $exit ? ' · con marcación' : '')) : $state['label']),
@@ -997,7 +1039,7 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 'early_overtime_minutes' => $earlyOvertimeMinutes,
                 'exit_overtime_minutes' => $exitOvertimeMinutes,
                 'project' => $manualOverride ? '-' : (trim((string) (($entry || $exit)
-                    ? ($entry['mark_project'] ?? $exit['mark_project'] ?? '')
+                    ? ($latestEntryProjectByWorkerAndDate[$id][$date] ?? $entry['mark_project'] ?? $exit['mark_project'] ?? '')
                     : ($assignment['assigned_client_name'] ?? $assignment['activity'] ?? ''))) ?: '-'),
                 'observation' => $observation,
                 'is_workday' => $hasSchedule && !$isNonWorking,
@@ -1184,6 +1226,15 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
     unset($row);
 
     if ($workerId > 0) {
+        $standaloneLocations = attendance_daily_segment_locations(db(), [$workerId], $dateFrom, $dateTo);
+        foreach ($rows as &$row) {
+            if ((int) $row['worker_id'] !== $workerId || !empty($row['mark_pairs'])) continue;
+            foreach (['entrada'=>'entry', 'salida'=>'exit'] as $type=>$prefix) {
+                $override = $standaloneLocations[$workerId][(string) $row['date']][(int) ($row[$prefix.'_mark_id'] ?? 0)][$type] ?? null;
+                if ($override) { $row[$prefix.'_location'] = (string) $override['name']; $row[$prefix.'_location_id'] = (int) $override['location_id']; }
+            }
+        }
+        unset($row);
         try {
             $projectOverrideStmt = db()->prepare('SELECT o.work_date, o.project_id, p.name FROM attendance_daily_project_overrides o JOIN attendance_projects p ON p.id = o.project_id WHERE o.worker_id = ? AND o.work_date BETWEEN ? AND ?');
             $projectOverrideStmt->execute([$workerId, $dateFrom, $dateTo]);
@@ -1191,7 +1242,7 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
             foreach ($projectOverrideStmt as $projectOverride) $dailyProjects[(string) $projectOverride['work_date']] = $projectOverride;
             foreach ($rows as &$row) {
                 $override = $dailyProjects[(string) $row['date']] ?? null;
-                if ((int) $row['worker_id'] === $workerId && $override) {
+                if ((int) $row['worker_id'] === $workerId && $override && ($row['state_key'] ?? '') !== 'absent') {
                     $row['project'] = (string) $override['name'];
                     $row['daily_project_id'] = (int) $override['project_id'];
                 }
@@ -1200,6 +1251,24 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
         } catch (PDOException $error) {
             if ($error->getCode() !== '42S02') throw $error;
         }
+    }
+    if ($workerId > 0 && attendance_purchase_ranges_available()) {
+        $purchasedDays = [];
+        $purchaseStmt = db()->prepare("SELECT purchase_date,purchase_end_date FROM attendance_hour_purchases WHERE worker_id=? AND purchase_unit='day' AND purchase_end_date IS NOT NULL AND purchase_date<=? AND purchase_end_date>=?");
+        $purchaseStmt->execute([$workerId, $dateTo, $dateFrom]);
+        foreach ($purchaseStmt as $purchase) {
+            $start = max($dateFrom, (string) $purchase['purchase_date']);
+            $end = min($dateTo, (string) $purchase['purchase_end_date']);
+            for ($day = new DateTimeImmutable($start); $day->format('Y-m-d') <= $end; $day = $day->modify('+1 day')) $purchasedDays[$day->format('Y-m-d')] = true;
+        }
+        foreach ($rows as &$row) {
+            if ((int) $row['worker_id'] !== $workerId || !isset($purchasedDays[(string) $row['date']])) continue;
+            $row['purchased_day'] = true;
+            $row['state_code'] = 'DC';
+            $row['state_label'] = 'Día comprado';
+            $row['state_class'] = 'report-state-purchased-day';
+        }
+        unset($row);
     }
     $individualRows = $workerId > 0 ? array_values(array_filter($rows, static fn(array $row): bool => $row['worker_id'] === $workerId)) : [];
     $classificationRows = $individualRows;

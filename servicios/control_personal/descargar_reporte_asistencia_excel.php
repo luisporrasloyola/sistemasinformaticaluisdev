@@ -79,7 +79,7 @@ foreach ($headers as $index => $header) $headerCells[] = xlsx_cell($index + 1, 2
 $summaryRows[] = xlsx_row(25, $headerCells, 25);
 $excelRow = 26;
 foreach ($rows as $row) {
-    $stateStyle = match ($row['state_key']) { 'attended' => 4, 'late' => 5, 'absent', 'incomplete' => 6, 'vacation' => 7, default => 9 };
+    $stateStyle = !empty($row['purchased_day']) ? 5 : match ($row['state_key']) { 'attended' => 4, 'late' => 5, 'absent', 'incomplete' => 6, 'vacation' => 7, default => 9 };
     $dayTrips = $tripsByDate[(string) $row['date']] ?? [];
     $entryRoute = (string) $row['entry_location'];
     foreach ($dayTrips as $trip) $entryRoute .= "\n→ " . (string) $trip['first_destination'];

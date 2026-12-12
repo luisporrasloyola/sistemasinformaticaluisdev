@@ -5,6 +5,7 @@ require_once __DIR__ . '/../../includes/cobranzas_valorizacion_periodo.php';
 require_once __DIR__ . '/../../includes/finanzas_depositos_personal_match.php';
 require_once __DIR__ . '/../../includes/finanzas_personal_fechas_iniciales.php';
 require_once __DIR__ . '/../../includes/attendance_report_data.php';
+require_once __DIR__ . '/../../includes/attendance_work_segments.php';
 require_module_access('finanzas.gastos_personal');
 
 function personal_per_diem_rules(): array
@@ -25,6 +26,39 @@ function personal_per_diem(string $projectName, string $markDate): ?int
     if ($rule === null) return null;
     $weekday = (int) date('N', strtotime($markDate));
     return $weekday <= 5 ? $rule['weekday'] : $rule['weekend'];
+}
+
+/** Un viático por proyecto distinto y fecha; el mismo proyecto no se duplica. */
+function personal_segment_per_diem_by_day(int $workerId, string $from, string $to): array
+{
+    static $cache = [];
+    $key = $workerId . '|' . $from . '|' . $to;
+    if (isset($cache[$key])) return $cache[$key];
+    if (!attendance_segments_schema_available(db())) return $cache[$key] = [];
+    $segments = attendance_segment_records_for_period(db(), [$workerId], $from, $to);
+    $pairsByDay = attendance_segment_pairs_by_day($segments, []);
+    attendance_apply_daily_segment_projects($pairsByDay, attendance_daily_segment_projects(db(), [$workerId], $from, $to));
+    $result = [];
+    foreach ($pairsByDay[$workerId] ?? [] as $date => $pairs) foreach ($pairs as $pair) {
+        if (count($pairs) < 2 && empty($pair['project_corrected'])) continue;
+        $name = (string) ($pair['entry_project_name'] ?? '');
+        $normalized = preg_replace('/[^A-Z0-9]/', '', mb_strtoupper($name, 'UTF-8'));
+        if ($normalized === '') continue;
+        $result[$date][$normalized] = ['name' => $name, 'amount' => personal_per_diem($name, $date)];
+    }
+    return $cache[$key] = $result;
+}
+
+function personal_segment_per_diem_total(array $projects): ?int
+{
+    $total = 0;
+    $hasAmount = false;
+    foreach ($projects as $project) {
+        if ($project['amount'] === null) continue;
+        $total += (int) $project['amount'];
+        $hasAmount = true;
+    }
+    return $hasAmount ? $total : null;
 }
 
 /** Proyecto corregido por fecha, compartido con el dashboard de asistencia. */
@@ -137,6 +171,7 @@ function personal_balance_ledger(int $workerId, array $visibleDates, array $requ
     }
     $dateFilter = '(mark_date BETWEEN ? AND ?)';
     $rangeParams = [$startDate, $lastDate];
+    $ledgerSegmentPerDiem = personal_segment_per_diem_by_day($workerId, $startDate, $lastDate);
 
     $markedDays = [];
     $stmt = db()->prepare('SELECT am.mark_date, p.name AS project_name FROM attendance_marks am LEFT JOIN attendance_projects p ON p.id = am.project_id WHERE am.worker_id = ? AND (' . str_replace('mark_date', 'am.mark_date', $dateFilter) . ") ORDER BY am.mark_date, CASE WHEN am.mark_type = 'entrada' THEN 0 ELSE 1 END, am.marked_at, am.id");
@@ -248,7 +283,10 @@ function personal_balance_ledger(int $workerId, array $visibleDates, array $requ
             $balance += $deposits[$date] ?? 0;
             $balance += $depositAdjustments[$date] ?? 0;
             if (array_key_exists($date, $markedDays) || isset($deposits[$date]) || isset($outgoing[$date]) || isset($hourPurchases[$date]) || isset($manualInitialDays[$date])) {
-                $perDiem = $overrides[$date] ?? (personal_per_diem($markedDays[$date] ?? '', $date) ?? 0) * 100;
+                $automatic = array_key_exists($date, $ledgerSegmentPerDiem)
+                    ? personal_segment_per_diem_total($ledgerSegmentPerDiem[$date])
+                    : personal_per_diem($markedDays[$date] ?? '', $date);
+                $perDiem = $overrides[$date] ?? ($automatic ?? 0) * 100;
                 $balance -= $perDiem + ($additional[$date] ?? 0) + ($outgoing[$date] ?? 0) + ($hourPurchases[$date] ?? 0) + ($honorarios[$date] ?? 0);
             }
             $hasBalance = true;
@@ -346,6 +384,7 @@ if ($workerId > 0) {
     $totalPages = 1;
     $pageDates = [];
     $dailyProjectNames = personal_daily_project_names($workerId, $period['start'], $period['end']);
+    $segmentPerDiemByDate = personal_segment_per_diem_by_day($workerId, $period['start'], $period['end']);
     $continuationDays = personal_continuation_per_diem_days($workerId, $period['start'], $period['end'], $dailyProjectNames);
     if ($isDateRange) {
         $datesStmt = db()->prepare('SELECT DISTINCT mark_date FROM attendance_marks WHERE worker_id = ? AND mark_date BETWEEN ? AND ?');
@@ -364,7 +403,7 @@ if ($workerId > 0) {
     $markedDays = [];
     if (!$isDateRange || $pageDates) {
         $dateFilter = $isDateRange ? 'am.mark_date IN (' . implode(',', array_fill(0, count($pageDates), '?')) . ')' : 'am.mark_date BETWEEN ? AND ?';
-        $marksStmt = db()->prepare("SELECT am.mark_date, am.mark_type, l.name AS location_name, p.name AS project_name
+        $marksStmt = db()->prepare("SELECT am.id AS mark_id, am.mark_date, am.mark_type, l.name AS location_name, p.name AS project_name
             FROM attendance_marks am
             LEFT JOIN attendance_locations l ON l.id = am.location_id
             LEFT JOIN attendance_projects p ON p.id = am.project_id
@@ -381,7 +420,10 @@ if ($workerId > 0) {
             $markedDays[$date] = ['mark_date' => $date, 'project_name' => $projectName, 'location_name' => ''];
         }
     }
+    $dailyLocations = attendance_daily_segment_locations(db(), [$workerId], $period['start'], $period['end']);
     foreach ($markedDays as $date => &$markedDay) {
+        $entryLocation = $dailyLocations[$workerId][$date][(int) ($markedDay['mark_id'] ?? 0)]['entrada'] ?? null;
+        if ($entryLocation) $markedDay['location_name'] = (string) $entryLocation['name'];
         if (isset($dailyProjectNames[$date])) $markedDay['project_name'] = $dailyProjectNames[$date];
     }
     unset($markedDay);
@@ -467,6 +509,25 @@ if ($workerId > 0) {
         }
     }
     unset($displayDay);
+    // Mostrar los proyectos de cada tramo sin alterar el proyecto usado para viáticos.
+    $segmentProjectNames = [];
+    if ($displayDays && attendance_segments_schema_available(db())) {
+        $displayDates = array_keys($displayDays);
+        $segmentFrom = min($displayDates);
+        $segmentTo = max($displayDates);
+        $segments = attendance_segment_records_for_period(db(), [$workerId], $segmentFrom, $segmentTo);
+        $pairsByDay = attendance_segment_pairs_by_day($segments, []);
+        attendance_apply_daily_segment_projects($pairsByDay, attendance_daily_segment_projects(db(), [$workerId], $segmentFrom, $segmentTo));
+        foreach ($pairsByDay[$workerId] ?? [] as $date => $pairs) {
+            if (!isset($displayDays[$date])) continue;
+            if (count($pairs) < 2 && empty($pairs[0]['project_corrected'])) continue;
+            foreach ($pairs as $pair) {
+                $name = trim((string) ($pair['entry_project_name'] ?? ''));
+                $projectKey = preg_replace('/[^A-Z0-9]/', '', mb_strtoupper($name, 'UTF-8'));
+                if ($projectKey !== '') $segmentProjectNames[$date][$projectKey] = $name;
+            }
+        }
+    }
     krsort($displayDays);
     $periodExpenseTotal = 0.0;
     $periodPerDiemTotal = 0.0;
@@ -492,13 +553,18 @@ if ($workerId > 0) {
             if (isset($countedDates[$date])) continue;
             $countedDates[$date] = true;
             $override = $periodOverrides[$date] ?? null;
-            $periodPerDiemTotal += $override !== null ? (float) $override : (float) (personal_per_diem((string) ($dailyProjectNames[$date] ?? $mark['project_name'] ?? ''), $date) ?? 0);
+            $automatic = array_key_exists($date, $segmentPerDiemByDate)
+                ? personal_segment_per_diem_total($segmentPerDiemByDate[$date])
+                : personal_per_diem((string) ($dailyProjectNames[$date] ?? $mark['project_name'] ?? ''), $date);
+            $periodPerDiemTotal += $override !== null ? (float) $override : (float) ($automatic ?? 0);
         }
         foreach ($continuationDays as $date => $projectName) {
             if (isset($countedDates[$date])) continue;
             $countedDates[$date] = true;
             $override = $periodOverrides[$date] ?? null;
-            $periodPerDiemTotal += $override !== null ? (float) $override : (float) (personal_per_diem($projectName, $date) ?? 0);
+            $automatic = array_key_exists($date, $segmentPerDiemByDate)
+                ? personal_segment_per_diem_total($segmentPerDiemByDate[$date]) : personal_per_diem($projectName, $date);
+            $periodPerDiemTotal += $override !== null ? (float) $override : (float) ($automatic ?? 0);
         }
         foreach (array_keys($workerDeposits + $workerOutgoingDeposits) as $date) {
             if (!isset($countedDates[$date]) && isset($periodOverrides[$date])) $periodPerDiemTotal += (float) $periodOverrides[$date];
@@ -663,13 +729,13 @@ require __DIR__ . '/../../includes/header.php';
         <table class="table table-hover align-middle mb-0" id="personalPerDiemTable">
             <thead class="table-light"><tr><th>Fecha</th><th>Ubicación</th><th>Proyecto</th><th>Viáticos</th><th>Observaciones</th><th>Gastos adicionales</th><th>Motivo</th><th>Honorarios</th><th>Motivo</th><th>Total</th><th>Depósitos</th><th>Saldo restante</th><th>Registrado por</th><th>Acción</th></tr></thead>
             <tbody>
-                <?php foreach ($displayDays as $date => $mark): $automaticPerDiem = isset($markedDays[$date]) ? personal_per_diem((string) ($mark['project_name'] ?? ''), $date) : null; $savedEdit = $savedEdits[$date] ?? null; $perDiem = $savedEdit && $savedEdit['amount_override'] !== null ? (float) $savedEdit['amount_override'] : $automaticPerDiem; $honorarios = $savedEdit && $savedEdit['honorarios'] !== null ? (float) $savedEdit['honorarios'] : null; $manualExpenses = $expensesByDate[$date] ?? []; $expenses = array_merge($manualExpenses, $outgoingExpensesByDate[$date] ?? []); $additionalTotal = array_sum(array_map(static fn($item) => (float) $item['amount'], $expenses)); $observations = (string) ($savedEdit['observations'] ?? ''); $editorId = (int) ($savedEdit['updated_by_user_id'] ?? 0); $canEditExpense = !is_personal_role() || $editorId === 0 || $editorId === (int) (current_user()['id'] ?? 0); $editorName = trim((string) ($savedEdit['registered_by'] ?? '')); $editorRole = (string) ($savedEdit['registered_by_role'] ?? ''); $editLockMessage = $editorRole === 'Administrador' ? 'Este registro fue modificado o registrado por el Administrador: ' . ($editorName !== '' ? $editorName : 'el usuario responsable') . '. Para modificarlo, comuníquese con el Administrador.' : 'Este registro fue modificado o registrado por ' . ($editorName !== '' ? $editorName : 'otro usuario') . '. Solo puede modificar los registros que usted mismo realizó.'; $total = $perDiem !== null || $expenses || $honorarios !== null ? (float) ($perDiem ?? 0) + $additionalTotal + (float) ($honorarios ?? 0) : null; if (!$isDateRange) { $periodAdditionalTotal += $additionalTotal; $periodPerDiemTotal += (float) ($perDiem ?? 0); $periodHonorariosTotal += (float) ($honorarios ?? 0); $periodExpenseTotal += (float) ($total ?? 0); } ?>
+                <?php foreach ($displayDays as $date => $mark): $automaticPerDiem = isset($markedDays[$date]) ? (array_key_exists($date, $segmentPerDiemByDate) ? personal_segment_per_diem_total($segmentPerDiemByDate[$date]) : personal_per_diem((string) ($mark['project_name'] ?? ''), $date)) : null; $savedEdit = $savedEdits[$date] ?? null; $perDiem = $savedEdit && $savedEdit['amount_override'] !== null ? (float) $savedEdit['amount_override'] : $automaticPerDiem; $honorarios = $savedEdit && $savedEdit['honorarios'] !== null ? (float) $savedEdit['honorarios'] : null; $manualExpenses = $expensesByDate[$date] ?? []; $expenses = array_merge($manualExpenses, $outgoingExpensesByDate[$date] ?? []); $additionalTotal = array_sum(array_map(static fn($item) => (float) $item['amount'], $expenses)); $observations = (string) ($savedEdit['observations'] ?? ''); $editorId = (int) ($savedEdit['updated_by_user_id'] ?? 0); $canEditExpense = !is_personal_role() || $editorId === 0 || $editorId === (int) (current_user()['id'] ?? 0); $editorName = trim((string) ($savedEdit['registered_by'] ?? '')); $editorRole = (string) ($savedEdit['registered_by_role'] ?? ''); $editLockMessage = $editorRole === 'Administrador' ? 'Este registro fue modificado o registrado por el Administrador: ' . ($editorName !== '' ? $editorName : 'el usuario responsable') . '. Para modificarlo, comuníquese con el Administrador.' : 'Este registro fue modificado o registrado por ' . ($editorName !== '' ? $editorName : 'otro usuario') . '. Solo puede modificar los registros que usted mismo realizó.'; $total = $perDiem !== null || $expenses || $honorarios !== null ? (float) ($perDiem ?? 0) + $additionalTotal + (float) ($honorarios ?? 0) : null; if (!$isDateRange) { $periodAdditionalTotal += $additionalTotal; $periodPerDiemTotal += (float) ($perDiem ?? 0); $periodHonorariosTotal += (float) ($honorarios ?? 0); $periodExpenseTotal += (float) ($total ?? 0); } ?>
                 <?php $honorarioItems = $honorariosByDate[$date] ?? ($honorarios !== null ? [['amount' => (string) $savedEdit['honorarios'], 'reason' => '']] : []); ?>
                 <tr data-honorario-items="<?= e(json_encode($honorarioItems, JSON_UNESCAPED_UNICODE)) ?>" data-deposit-adjustment="<?= e((string) ($savedEdit['deposit_adjustment'] ?? '0.00')) ?>" data-deposit-base="<?= number_format((($depositsByDate[$date] ?? 0) - (int) round((float) ($savedEdit['deposit_adjustment'] ?? 0) * 100)) / 100, 2, '.', '') ?>">
                     <td class="text-nowrap"><?= e(date('d/m/Y', strtotime($date))) ?></td>
                     <td><?= e(($mark['location_name'] ?? null) ?: '—') ?></td>
-                    <td><?= e(($mark['project_name'] ?? null) ?: '—') ?></td>
-                    <td class="text-nowrap per-diem-amount-cell"><?= $perDiem !== null ? 'S/ ' . number_format((float) $perDiem, ((float) $perDiem == (int) $perDiem ? 0 : 2), '.', ',') : '—' ?></td>
+                    <td><?php if (!empty($segmentProjectNames[$date])): foreach ($segmentProjectNames[$date] as $segmentProjectName): ?><span class="personal-segment-project-line" title="<?= e($segmentProjectName) ?>"><span><?= e($segmentProjectName) ?></span></span><?php endforeach; else: ?><?= e(($mark['project_name'] ?? null) ?: '—') ?><?php endif; ?></td>
+                    <td class="text-nowrap per-diem-amount-cell"><?php if (!empty($segmentProjectNames[$date]) && !($savedEdit && $savedEdit['amount_override'] !== null)): foreach ($segmentProjectNames[$date] as $segmentProjectName): $segmentAmount = isset($markedDays[$date]) ? personal_per_diem($segmentProjectName, $date) : null; ?><span class="personal-segment-project-line"><?= $segmentAmount !== null ? 'S/ ' . number_format((float) $segmentAmount, 0, '.', ',') : '—' ?></span><?php endforeach; else: ?><?= $perDiem !== null ? 'S/ ' . number_format((float) $perDiem, ((float) $perDiem == (int) $perDiem ? 0 : 2), '.', ',') : '—' ?><?php endif; ?></td>
                     <td class="per-diem-observations-cell" style="white-space:pre-line"><?= $observations !== '' ? e($observations) : '—' ?></td>
                     <td class="additional-expense-cell text-nowrap"><?php if ($expenses): foreach ($expenses as $expenseIndex => $expense): ?><div class="expense-display-line expense-paired expense-pair-<?= $expenseIndex % 4 ?>"><span>S/ <?= number_format((float) $expense['amount'], 2, '.', ',') ?></span><svg class="expense-pair-arrow" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"><path class="expense-pair-arrow-line" d="M2 10 C30 8 48 12 96 10"/><path class="expense-pair-arrow-tip" d="M84 3 L97 10 L84 17"/></svg></div><?php endforeach; else: ?>—<?php endif; ?></td>
                     <td class="additional-reason-cell"><?php if ($expenses): foreach ($expenses as $expenseIndex => $expense): ?><div class="expense-display-line expense-paired expense-pair-<?= $expenseIndex % 4 ?>"><?= $expense['reason'] !== '' ? e($expense['reason']) : '—' ?></div><?php endforeach; else: ?>—<?php endif; ?></td>
@@ -802,6 +868,8 @@ require __DIR__ . '/../../includes/header.php';
 #personalPerDiemTable tfoot td[aria-label] { color:#0b3b80; font-size:.7rem; }
 #personalPerDiemTable tr > th:not(:last-child),#personalPerDiemTable tr > td:not(:last-child) { border-right:1px solid #dce5f0; }
 #personalPerDiemTable .per-diem-amount-cell,#personalPerDiemTable .total-expense-cell { font-weight:700; }
+#personalPerDiemTable .personal-segment-project-line { height: 38px; display: flex; align-items: center; line-height: 1.15; box-sizing: border-box; }
+#personalPerDiemTable .personal-segment-project-line > span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 #personalPerDiemTable .total-expense-cell { color:#0b3b80; }
 #personalPerDiemTable .deposit-amount-cell { color:#0b3b80; font-weight:700; }
 #personalPerDiemTable .remaining-balance-cell { color:#0b3b80; font-weight:800; }

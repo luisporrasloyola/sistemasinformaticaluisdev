@@ -114,18 +114,24 @@ function attendance_segment_daily_totals(array $segments, array $scheduleDays): 
     $result = [];
     foreach ($work as $worker => $dates) {
         ksort($dates);
-        $cumulativeBreakSeconds = 0;
-        $cumulativeNetSeconds = 0;
-        $previousBreakMinutes = 0;
-        $previousNetMinutes = 0;
         foreach ($dates as $date => $intervals) {
             $actual = attendance_segment_union($intervals);
             $grossSeconds = attendance_segment_seconds($actual);
+            // Cada tramo aporta únicamente minutos completos, como se muestra
+            // en Tiempo. El tiempo superpuesto se acredita una sola vez.
+            usort($intervals, static fn(array $a, array $b): int => $a[0] <=> $b[0] ?: $a[1] <=> $b[1]);
+            $credited = [];
+            $gross = 0;
+            foreach ($intervals as [$start, $end]) {
+                $unique = attendance_segment_subtract([[$start, $end]], $credited);
+                $gross += intdiv(attendance_segment_seconds($unique), 60);
+                $credited[] = [$start, $end];
+            }
             $breakWindows = attendance_segment_union($breaks[$worker][$date] ?? []);
             $weekday = (int) (new DateTimeImmutable($date))->format('N');
             if ($weekday <= 6) {
                 $breakWindows = [];
-                $remaining = $weekday <= 5 && $grossSeconds >= 510 * 60 ? 3600 : 0;
+                $remaining = $weekday <= 5 && $gross >= 510 ? 3600 : 0;
                 $middle = intdiv($grossSeconds - $remaining, 2);
                 foreach ($actual as [$start, $end]) {
                     if ($remaining === 0) break;
@@ -139,16 +145,8 @@ function attendance_segment_daily_totals(array $segments, array $scheduleDays): 
             }
             $breakSeconds = attendance_segment_intersection_seconds($actual, $breakWindows);
             $netIntervals = attendance_segment_subtract($actual, $breakWindows);
-            // Conservar los segundos sobrantes al cruzar medianoche para no perder minutos.
-            $cumulativeBreakSeconds += $breakSeconds;
-            $cumulativeNetSeconds += $grossSeconds - $breakSeconds;
-            $breakTotalMinutes = intdiv($cumulativeBreakSeconds, 60);
-            $netTotalMinutes = intdiv($cumulativeNetSeconds, 60);
-            $deduction = $breakTotalMinutes - $previousBreakMinutes;
-            $net = $netTotalMinutes - $previousNetMinutes;
-            $gross = $net + $deduction;
-            $previousBreakMinutes = $breakTotalMinutes;
-            $previousNetMinutes = $netTotalMinutes;
+            $deduction = min($gross, intdiv($breakSeconds, 60));
+            $net = max(0, $gross - $deduction);
             $result[$worker][$date] = [
                 'gross_minutes' => $gross,
                 'break_minutes' => $deduction,
@@ -170,7 +168,7 @@ function attendance_segment_records_for_period(PDO $pdo, array $workerIds, strin
     foreach (array_chunk($workerIds, 400) as $chunk) {
         $marks = implode(',', array_fill(0, count($chunk), '?'));
         $stmt = $pdo->prepare("SELECT s.worker_id,s.work_date,s.entry_mark_id,s.exit_mark_id,
-                e.assignment_id,e.schedule_id,e.project_id AS entry_project_id,e.marked_at AS entry_at,x.marked_at AS exit_at,
+                e.assignment_id,e.schedule_id,e.project_id AS entry_project_id,ep.name AS entry_project_name,e.marked_at AS entry_at,x.marked_at AS exit_at,
                 e.location_status AS entry_location_status,x.location_status AS exit_location_status,
                 e.location_id AS entry_location_id,x.location_id AS exit_location_id,
                 le.name AS entry_location,lx.name AS exit_location
@@ -179,6 +177,7 @@ function attendance_segment_records_for_period(PDO $pdo, array $workerIds, strin
             LEFT JOIN attendance_marks x ON x.id=s.exit_mark_id
             LEFT JOIN attendance_locations le ON le.id=e.location_id
             LEFT JOIN attendance_locations lx ON lx.id=x.location_id
+            LEFT JOIN attendance_projects ep ON ep.id=e.project_id
             WHERE s.worker_id IN ($marks) AND s.work_date <= ?
               AND (x.marked_at >= ? OR (x.id IS NULL AND s.work_date >= ?))
             ORDER BY s.worker_id,e.marked_at,s.entry_mark_id");
@@ -217,6 +216,7 @@ function attendance_segment_pairs_by_day(array $segments, array $dailyTotals): a
                 'work_date' => $date,
                 'schedule_id' => (int) $segment['schedule_id'],
                 'entry_project_id' => (int) ($segment['entry_project_id'] ?? 0),
+                'entry_project_name' => (string) ($segment['entry_project_name'] ?? ''),
                 'gross_minutes_on_date' => null,
                 'net_minutes_on_date' => null,
             ];
@@ -248,6 +248,7 @@ function attendance_segment_pairs_by_day(array $segments, array $dailyTotals): a
                 'work_date' => (string) $segment['work_date'],
                 'schedule_id' => (int) $segment['schedule_id'],
                 'entry_project_id' => (int) ($segment['entry_project_id'] ?? 0),
+                'entry_project_name' => (string) ($segment['entry_project_name'] ?? ''),
                 'gross_minutes_on_date' => intdiv($end - $cursor, 60),
                 'net_minutes_on_date' => $net,
             ];
