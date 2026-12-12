@@ -59,12 +59,12 @@ if ($signatureFile && $appRoot && str_starts_with($signatureFile, $appRoot . DIR
         $signatureHtml = '<img class="signature-image" src="data:' . $h($mime) . ';base64,' . base64_encode((string) file_get_contents($signatureFile)) . '" alt="Firma">';
     }
 }
-$markCell = static function (array $row, string $type) use ($h): string {
+$markCell = static function (array $row, string $type, array $pairHeights) use ($h): string {
     if (!empty($row['mark_pairs'])) {
         $lines = [];
-        foreach (array_reverse($row['mark_pairs']) as $pair) {
+        foreach (array_reverse($row['mark_pairs']) as $index => $pair) {
             $display = attendance_report_pair_display($pair, (string) $row['date'], $type);
-            $lines[] = '<div class="pair-line"><span class="mark-dot ' . $h($type) . '">&#8226;</span> ' . $h($display['time'])
+            $lines[] = '<div class="pair-line' . ($index < count($pairHeights) - 1 ? ' pair-separator' : '') . '" style="height:' . $pairHeights[$index] . 'px"><span class="mark-dot ' . $h($type) . '">&#8226;</span> ' . $h($display['time'])
                 . ($pair[$type . '_administrative'] ? ' (Adm.)' : '') . '</div>';
         }
         return implode('', $lines);
@@ -81,11 +81,21 @@ foreach ($rows as $row) {
         : 'state-' . preg_replace('/[^a-z_]/', '', (string) $row['state_key'])));
     $entryRoute = $h($row['entry_location']);
     $exitRoute = $h($row['exit_location']);
+    $projectCell = $h($row['project'] ?? '-');
+    $pairHeights = [];
     if (!empty($row['mark_pairs'])) {
         $entryRoute = $exitRoute = '';
-        foreach (array_reverse($row['mark_pairs']) as $pair) {
-            $entryRoute .= '<div class="pair-line"><span class="mark-dot entrada">&#8226;</span> ' . $h($pair['entry_location'] ?: '-') . '</div>';
-            $exitRoute .= '<div class="pair-line"><span class="mark-dot salida">&#8226;</span> ' . $h($pair['exit_location'] ?: '-') . '</div>';
+        $pairs = array_reverse($row['mark_pairs']);
+        if (count($pairs) > 1) $projectCell = '';
+        foreach ($pairs as $index => $pair) {
+            // Todas las columnas reservan la misma altura para cada pareja.
+            $longest = max(mb_strlen((string) ($pair['entry_location'] ?? '')), mb_strlen((string) ($pair['exit_location'] ?? '')), count($pairs) > 1 ? mb_strlen((string) ($pair['entry_project_name'] ?? '')) : 0);
+            $pairHeights[$index] = max(14, 4 + (int) ceil($longest / 12) * 8);
+            $class = 'pair-line' . ($index < count($pairs) - 1 ? ' pair-separator' : '');
+            $style = ' style="height:' . $pairHeights[$index] . 'px"';
+            $entryRoute .= '<div class="' . $class . '"' . $style . '><span class="mark-dot entrada">&#8226;</span> ' . $h($pair['entry_location'] ?: '-') . '</div>';
+            $exitRoute .= '<div class="' . $class . '"' . $style . '><span class="mark-dot salida">&#8226;</span> ' . $h($pair['exit_location'] ?: '-') . '</div>';
+            if (count($pairs) > 1) $projectCell .= '<div class="' . $class . '"' . $style . '>' . $h(($pair['entry_project_name'] ?? '') ?: 'Sin proyecto') . '</div>';
         }
     }
     foreach ($tripsByDate[(string) $row['date']] ?? [] as $trip) {
@@ -104,11 +114,11 @@ foreach ($rows as $row) {
     $timeCell = isset($row['elapsed_minutes']) ? $h(attendance_report_minutes_label((int) $row['elapsed_minutes'])) : '-';
     if (!empty($row['mark_pairs'])) {
         $timeCell = '';
-        foreach (array_reverse($row['mark_pairs']) as $pair) {
-            $timeCell .= '<div class="pair-line">' . (isset($pair['gross_minutes_on_date']) ? $h(attendance_report_minutes_label((int) $pair['gross_minutes_on_date'])) : '-') . '</div>';
+        foreach (array_reverse($row['mark_pairs']) as $index => $pair) {
+            $timeCell .= '<div class="pair-line' . ($index < count($pairHeights) - 1 ? ' pair-separator' : '') . '" style="height:' . $pairHeights[$index] . 'px">' . (isset($pair['gross_minutes_on_date']) ? $h(attendance_report_minutes_label((int) $pair['gross_minutes_on_date'])) : '-') . '</div>';
         }
     }
-    $bodyRows .= '<tr><td class="daily-date">' . date('d/m', strtotime($row['date'])) . '<br>' . date('Y', strtotime($row['date'])) . '</td><td><span class="day-pill' . ((int) date('N', strtotime($row['date'])) === 7 ? ' sunday' : '') . '">' . $h($row['weekday']) . '</span></td><td class="schedule">' . $h($row['schedule']) . (!empty($row['scheduled_minutes']) ? '<br><span class="schedule-duration">(' . $h(attendance_report_minutes_label((int) $row['scheduled_minutes'])) . ')</span>' : '') . '</td><td>' . ($row['tolerance_minutes'] !== null ? '<span class="tolerance-pill">'.(int)$row['tolerance_minutes'].' min</span>' : '-') . '</td><td>' . $h($row['project'] ?? '-') . '</td><td>' . $entryRoute . '</td><td>' . $exitRoute . '</td><td>' . $markCell($row, 'entry') . '</td><td>' . $markCell($row, 'exit') . '</td><td>' . $timeCell . '</td><td class="worked-column">' . $workedCell . '</td><td class="overtime-column">' . $overtimeCell . '</td><td class="late-column">' . ($row['late_minutes'] ? $h(attendance_report_minutes_label((int) $row['late_minutes'])) : '-') . '</td><td>' . ($row['state_code'] === 'PEN' ? '' : '<span class="state ' . $stateClass . '"><b>' . $h($row['state_code']) . '</b></span>') . '</td><td><span class="journey">' . $h($row['journey_label']) . '</span></td></tr>';
+    $bodyRows .= '<tr><td class="daily-date">' . date('d/m', strtotime($row['date'])) . '<br>' . date('Y', strtotime($row['date'])) . '</td><td><span class="day-pill' . ((int) date('N', strtotime($row['date'])) === 7 ? ' sunday' : '') . '">' . $h($row['weekday']) . '</span></td><td class="schedule">' . $h($row['schedule']) . (!empty($row['scheduled_minutes']) ? '<br><span class="schedule-duration">(' . $h(attendance_report_minutes_label((int) $row['scheduled_minutes'])) . ')</span>' : '') . '</td><td>' . ($row['tolerance_minutes'] !== null ? '<span class="tolerance-pill">'.(int)$row['tolerance_minutes'].' min</span>' : '-') . '</td><td>' . $projectCell . '</td><td>' . $entryRoute . '</td><td>' . $exitRoute . '</td><td>' . $markCell($row, 'entry', $pairHeights) . '</td><td>' . $markCell($row, 'exit', $pairHeights) . '</td><td>' . $timeCell . '</td><td class="worked-column">' . $workedCell . '</td><td class="overtime-column">' . $overtimeCell . '</td><td class="late-column">' . ($row['late_minutes'] ? $h(attendance_report_minutes_label((int) $row['late_minutes'])) : '-') . '</td><td>' . ($row['state_code'] === 'PEN' ? '' : '<span class="state ' . $stateClass . '"><b>' . $h($row['state_code']) . '</b></span>') . '</td><td><span class="journey">' . $h($row['journey_label']) . '</span></td></tr>';
 }
 if ($bodyRows === '') $bodyRows = '<tr><td colspan="15" class="center">No hay jornadas en el periodo seleccionado.</td></tr>';
 $tripSection = '';
@@ -218,7 +228,7 @@ table.monthly-head,table.monthly-rates,table.monthly-days,table.monthly-hour-led
 .monthly-hour-days{display:block;margin:3px 0;color:#173c75;font-size:9px;font-style:normal;font-weight:bold}
 .state-extra-day{background:#e0f2fe;color:#075985}
 .state-purchased-day{background:#fff4d6;color:#92400e}
-.pair-line{height:18px;line-height:1.2;border-bottom:1px solid #dce5f0}
+.pair-line{line-height:1.2;box-sizing:border-box}.pair-separator{border-bottom:1px solid #dce5f0}
 table.daily-detail th{background:#08265d;text-align:center;text-transform:none;border-right:1px solid #31568f;font-size:6px}
 table.daily-detail td{border-right:1px solid #dce5f0;color:#123a91;font-size:6.3px}
 table.daily-detail tbody tr:nth-child(even) td{background:#eaf4fc}
