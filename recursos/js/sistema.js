@@ -8748,6 +8748,7 @@ function initControlPersonalProjects() {
     const modal = bootstrap.Modal.getOrCreateInstance(modalElement);
     const idField = document.getElementById('projectId');
     const nameField = document.getElementById('projectName');
+    const rucField = document.getElementById('projectRuc');
     const title = document.getElementById('projectModalTitle');
 
     document.getElementById('newProjectBtn')?.addEventListener('click', () => {
@@ -8765,6 +8766,7 @@ function initControlPersonalProjects() {
             form.classList.remove('was-validated');
             idField.value = button.dataset.id || '';
             nameField.value = button.dataset.name || '';
+            rucField.value = button.dataset.ruc || '';
             title.textContent = 'Editar proyecto';
             modal.show();
             modalElement.addEventListener('shown.bs.modal', () => nameField.focus(), { once: true });

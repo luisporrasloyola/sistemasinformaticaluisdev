@@ -9,6 +9,7 @@ $empresaOpen = str_contains($currentPath, '/modulos/empresa/');
 $clientesOpen = str_contains($currentPath, '/modulos/clientes/');
 $clientesInformacionOpen = str_ends_with($currentPath, '/modulos/clientes/informacion.php');
 $clientesPmiOpen = str_ends_with($currentPath, '/modulos/clientes/pmi.php');
+$clientesProyectosOpen = str_ends_with($currentPath, '/modulos/clientes/informacion_proyectos.php');
 $comprasOpen = str_contains($currentPath, '/modulos/compras/');
 $comprasRegistroOpen = str_ends_with($currentPath, '/modulos/compras/registro.php');
 $cobranzasOpen = str_contains($currentPath, '/modulos/cobranzas/');
@@ -171,6 +172,7 @@ $isAdmin = is_admin();
                 <div class="submenu">
                     <a class="nav-link sub-link <?= $clientesInformacionOpen ? 'active' : '' ?>" href="<?= APP_URL ?>/modulos/clientes/informacion.php"><i class="fa-solid fa-address-card"></i><span>Información de clientes</span></a>
                     <a class="nav-link sub-link <?= $clientesPmiOpen ? 'active' : '' ?>" href="<?= APP_URL ?>/modulos/clientes/pmi.php"><i class="fa-solid fa-file-shield"></i><span>PMI Clientes</span></a>
+                    <a class="nav-link sub-link <?= $clientesProyectosOpen ? 'active' : '' ?>" href="<?= APP_URL ?>/modulos/clientes/informacion_proyectos.php"><i class="fa-solid fa-folder-open"></i><span>Información de proyectos</span></a>
                 </div>
             </div>
 
@@ -288,6 +290,7 @@ $isAdmin = is_admin();
                 <div class="collapse <?= $clientesOpen ? 'show' : '' ?>" id="clientesMenuGestor"><div class="submenu">
                     <?php if (current_user_can_module('clientes.informacion')): ?><a class="nav-link sub-link <?= $clientesInformacionOpen ? 'active' : '' ?>" href="<?= APP_URL ?>/modulos/clientes/informacion.php"><i class="fa-solid fa-address-card"></i><span>Información de clientes</span></a><?php endif; ?>
                     <?php if (current_user_can_module('clientes.pmi')): ?><a class="nav-link sub-link <?= $clientesPmiOpen ? 'active' : '' ?>" href="<?= APP_URL ?>/modulos/clientes/pmi.php"><i class="fa-solid fa-file-shield"></i><span>PMI Clientes</span></a><?php endif; ?>
+                    <?php if (current_user_can_module('clientes.informacion_proyectos')): ?><a class="nav-link sub-link <?= $clientesProyectosOpen ? 'active' : '' ?>" href="<?= APP_URL ?>/modulos/clientes/informacion_proyectos.php"><i class="fa-solid fa-folder-open"></i><span>Información de proyectos</span></a><?php endif; ?>
                 </div></div>
             <?php endif; ?>
             <?php if (current_user_can_module('compras') && current_user_can_module('compras.registro')): ?>

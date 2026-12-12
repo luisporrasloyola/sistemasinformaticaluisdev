@@ -19,6 +19,7 @@ if ($id) {
     $selectedProjectIds = array_map('intval', $projectStmt->fetchAll(PDO::FETCH_COLUMN));
 }
 $projects = db()->query('SELECT id, name FROM client_project_catalog ORDER BY name, id')->fetchAll();
+$attendanceProjects = db()->query('SELECT a.id, a.name FROM attendance_projects a LEFT JOIN client_project_catalog c ON c.name = a.name WHERE a.status = 1 AND c.id IS NULL ORDER BY a.name, a.id')->fetchAll();
 if (!$contacts) { $contacts[] = ['name' => '', 'position' => '', 'phone' => '', 'email' => '']; }
 require __DIR__ . '/../../includes/header.php';
 ?>
@@ -55,8 +56,10 @@ require __DIR__ . '/../../includes/header.php';
                         <?php foreach ($projects as $project): $projectId = (int) $project['id']; ?>
                         <div class="client-project-item"><label class="client-project-chip"><input class="form-check-input" type="checkbox" name="project_ids[]" value="<?= $projectId ?>" <?= in_array($projectId, $selectedProjectIds, true) ? 'checked' : '' ?>><span><?= e($project['name']) ?></span></label><button class="btn btn-sm btn-outline-danger client-project-delete" type="button" data-id="<?= $projectId ?>" title="Eliminar proyecto del catálogo" aria-label="Eliminar proyecto <?= e($project['name']) ?> del catálogo"><i class="fa-solid fa-trash" aria-hidden="true"></i></button></div>
                         <?php endforeach; ?>
+                        <?php foreach ($attendanceProjects as $project): ?>
+                        <div class="client-project-item"><label class="client-project-chip"><input class="form-check-input" type="checkbox" name="attendance_project_ids[]" value="<?= (int) $project['id'] ?>"><span><?= e($project['name']) ?></span></label><button class="btn btn-sm btn-outline-danger client-project-delete" type="button" data-id="<?= (int) $project['id'] ?>" data-source="attendance" title="Eliminar proyecto" aria-label="Eliminar proyecto <?= e($project['name']) ?>"><i class="fa-solid fa-trash" aria-hidden="true"></i></button></div>
+                        <?php endforeach; ?>
                     </div>
-                    <div class="input-group mt-2"><input class="form-control" id="newClientProject" maxlength="180" placeholder="Agregar nuevo proyecto" aria-label="Nombre del nuevo proyecto"><button class="btn btn-outline-primary" type="button" id="addClientProject"><i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Agregar</button></div>
                 </div>
                 <div class="form-text">Marque los proyectos que pertenecen a este cliente.</div>
             </div>
@@ -94,8 +97,6 @@ require __DIR__ . '/../../includes/header.php';
 <script>
 document.addEventListener('DOMContentLoaded', () => {
     const projectGrid = document.getElementById('clientProjectsGrid');
-    const projectInput = document.getElementById('newClientProject');
-    const addProjectButton = document.getElementById('addClientProject');
     const projectUrl = <?= json_encode(APP_URL . '/modulos/clientes/proyectos_catalogo.php') ?>;
     const projectToken = document.querySelector('#clientForm input[name="csrf_token"]').value;
     const projectRequest = async fields => {
@@ -107,36 +108,25 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!response.ok || !data.ok) throw new Error(data.message || 'No se pudo guardar el proyecto.');
         return data;
     };
-    const addProject = async () => {
-        const name = projectInput.value.trim();
-        if (!name || addProjectButton.disabled) return;
-        addProjectButton.disabled = true;
-        try {
-            const data = await projectRequest({action: 'add', name});
-            const item = document.createElement('div'); item.className = 'client-project-item';
-            const label = document.createElement('label'); label.className = 'client-project-chip';
-            const check = document.createElement('input'); check.type = 'checkbox'; check.name = 'project_ids[]'; check.value = data.id; check.checked = true; check.className = 'form-check-input';
-            const caption = document.createElement('span'); caption.textContent = data.name;
-            label.append(check, caption);
-            const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'btn btn-sm btn-outline-danger client-project-delete'; remove.dataset.id = data.id; remove.title = 'Eliminar proyecto del catálogo'; remove.setAttribute('aria-label', 'Eliminar proyecto ' + data.name + ' del catálogo');
-            const icon = document.createElement('i'); icon.className = 'fa-solid fa-trash'; icon.setAttribute('aria-hidden', 'true'); remove.append(icon);
-            item.append(label, remove); projectGrid.append(item);
-            projectInput.value = ''; projectInput.focus();
-        } catch (error) { alert(error.message); }
-        finally { addProjectButton.disabled = false; }
-    };
-    addProjectButton.addEventListener('click', addProject);
-    projectInput.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); addProject(); } });
     projectGrid.addEventListener('click', async event => {
         const button = event.target.closest('.client-project-delete');
         if (!button || button.disabled) return;
         const name = button.closest('.client-project-item').querySelector('.client-project-chip span').textContent;
-        if (!confirm('¿Eliminar el proyecto «' + name + '» del catálogo de Clientes?')) return;
+        const confirmation = await Swal.fire({
+            icon: 'warning',
+            title: '¿Eliminar proyecto?',
+            text: 'El proyecto «' + name + '» se eliminará de Clientes y de Control de personal si existe allí.',
+            showCancelButton: true,
+            confirmButtonText: 'Sí, eliminar',
+            cancelButtonText: 'Cancelar',
+            confirmButtonColor: '#dc3545'
+        });
+        if (!confirmation.isConfirmed) return;
         button.disabled = true;
         try {
-            await projectRequest({action: 'delete', project_id: button.dataset.id});
+            await projectRequest({action: button.dataset.source === 'attendance' ? 'delete_attendance' : 'delete', project_id: button.dataset.id});
             button.closest('.client-project-item').remove();
-        } catch (error) { alert(error.message); button.disabled = false; }
+        } catch (error) { Swal.fire('Atención', error.message || 'No se pudo eliminar el proyecto.', 'warning'); button.disabled = false; }
     });
     const list = document.getElementById('contacts');
     const renumber = () => {

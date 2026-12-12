@@ -53,6 +53,7 @@ function permission_modules_catalog(): array
             'children' => [
                 'clientes.informacion' => 'Información de clientes',
                 'clientes.pmi' => 'PMI Clientes',
+                'clientes.informacion_proyectos' => 'Información de proyectos',
             ],
         ],
         'compras' => [

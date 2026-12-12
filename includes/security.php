@@ -321,6 +321,7 @@ function default_user_landing_path(): string
         'empresa.medio_ambiente' => 'modulos/empresa/medio_ambiente.php',
         'clientes.informacion' => 'modulos/clientes/informacion.php',
         'clientes.pmi' => 'modulos/clientes/pmi.php',
+        'clientes.informacion_proyectos' => 'modulos/clientes/informacion_proyectos.php',
         'cobranzas.parte_diario' => 'modulos/cobranzas/parte_diario.php',
         'cobranzas.valorizacion' => 'modulos/cobranzas/valorizacion.php',
         'finanzas.gastos_personal' => 'modulos/finanzas/gastos_personal.php',

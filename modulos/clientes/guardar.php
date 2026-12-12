@@ -14,6 +14,7 @@ $positions = $_POST['contact_position'] ?? [];
 $phones = $_POST['contact_phone'] ?? [];
 $emails = $_POST['contact_email'] ?? [];
 $projectInput = $_POST['project_ids'] ?? [];
+$attendanceProjectInput = $_POST['attendance_project_ids'] ?? [];
 $newPhoto = null;
 $oldPhoto = null;
 $target = 'modulos/clientes/formulario.php' . ($id ? '?id=' . $id . '&error=' : '?error=');
@@ -21,6 +22,9 @@ $target = 'modulos/clientes/formulario.php' . ($id ? '?id=' . $id . '&error=' : 
 try {
     if (!is_array($projectInput) || count($projectInput) > 500) { throw new DomainException('Seleccione proyectos válidos.'); }
     $projectIds = array_values(array_unique(array_map('intval', $projectInput)));
+    if (!is_array($attendanceProjectInput) || count($attendanceProjectInput) > 500) { throw new DomainException('Seleccione proyectos válidos.'); }
+    $attendanceProjectIds = array_values(array_unique(array_map('intval', $attendanceProjectInput)));
+    if (in_array(0, $attendanceProjectIds, true)) { throw new DomainException('Seleccione proyectos válidos.'); }
     if (in_array(0, $projectIds, true)) { throw new DomainException('Seleccione proyectos válidos.'); }
     if ($projectIds) {
         $placeholders = implode(',', array_fill(0, count($projectIds), '?'));
@@ -52,6 +56,19 @@ try {
     }
 
     db()->beginTransaction();
+    if ($attendanceProjectIds) {
+        $placeholders = implode(',', array_fill(0, count($attendanceProjectIds), '?'));
+        $attendanceProjects = db()->prepare("SELECT id, name FROM attendance_projects WHERE status = 1 AND id IN ($placeholders) FOR UPDATE");
+        $attendanceProjects->execute($attendanceProjectIds);
+        $selectedAttendanceProjects = $attendanceProjects->fetchAll();
+        if (count($selectedAttendanceProjects) !== count($attendanceProjectIds)) throw new DomainException('Uno de los proyectos ya no está disponible.');
+        $catalogInsert = db()->prepare('INSERT INTO client_project_catalog (name) VALUES (?) ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)');
+        foreach ($selectedAttendanceProjects as $project) {
+            $catalogInsert->execute([(string) $project['name']]);
+            $projectIds[] = (int) db()->lastInsertId();
+        }
+        $projectIds = array_values(array_unique($projectIds));
+    }
     $dup = db()->prepare('SELECT id FROM clients WHERE ruc = :ruc AND id <> :id LIMIT 1');
     $dup->execute(['ruc' => $ruc, 'id' => $id]);
     if ($dup->fetchColumn()) { throw new DomainException('Ya existe un cliente registrado con ese RUC.'); }

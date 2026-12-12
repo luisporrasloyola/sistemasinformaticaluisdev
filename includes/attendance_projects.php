@@ -6,6 +6,7 @@ function ensure_attendance_projects_schema(): void
     db()->exec("CREATE TABLE IF NOT EXISTS attendance_projects (
         id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
         name VARCHAR(180) NOT NULL,
+        ruc TEXT NULL DEFAULT NULL,
         status TINYINT(1) NOT NULL DEFAULT 1,
         created_by_user_id INT UNSIGNED NULL,
         created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
