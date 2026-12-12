@@ -1183,6 +1183,24 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
     }
     unset($row);
 
+    if ($workerId > 0) {
+        try {
+            $projectOverrideStmt = db()->prepare('SELECT o.work_date, o.project_id, p.name FROM attendance_daily_project_overrides o JOIN attendance_projects p ON p.id = o.project_id WHERE o.worker_id = ? AND o.work_date BETWEEN ? AND ?');
+            $projectOverrideStmt->execute([$workerId, $dateFrom, $dateTo]);
+            $dailyProjects = [];
+            foreach ($projectOverrideStmt as $projectOverride) $dailyProjects[(string) $projectOverride['work_date']] = $projectOverride;
+            foreach ($rows as &$row) {
+                $override = $dailyProjects[(string) $row['date']] ?? null;
+                if ((int) $row['worker_id'] === $workerId && $override) {
+                    $row['project'] = (string) $override['name'];
+                    $row['daily_project_id'] = (int) $override['project_id'];
+                }
+            }
+            unset($row);
+        } catch (PDOException $error) {
+            if ($error->getCode() !== '42S02') throw $error;
+        }
+    }
     $individualRows = $workerId > 0 ? array_values(array_filter($rows, static fn(array $row): bool => $row['worker_id'] === $workerId)) : [];
     $classificationRows = $individualRows;
     if ($selectedWorker && !empty($assignmentsByWorker[$workerId])) {

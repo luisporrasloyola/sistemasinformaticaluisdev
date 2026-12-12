@@ -2,6 +2,29 @@ const BASE_URL = window.APP_URL || window.location.origin;
 const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
 const personalServiceUrl = (file) => `${window.personalServiceBase || BASE_URL + "/servicios"}/${file}`;
 
+document.querySelectorAll('.report-daily-project').forEach(select => {
+    let savedValue = select.value;
+    select.addEventListener('change', async () => {
+        const body = new FormData();
+        body.append('csrf_token', csrf);
+        body.append('worker_id', select.dataset.workerId);
+        body.append('work_date', select.dataset.workDate);
+        body.append('project_id', select.value);
+        select.disabled = true;
+        try {
+            const response = await fetch(`${BASE_URL}/servicios/control_personal/guardar_proyecto_diario_reporte.php`, {method: 'POST', body});
+            const result = await response.json();
+            if (!response.ok || !result.ok) throw new Error(result.message || 'No se pudo guardar el proyecto.');
+            savedValue = select.value;
+        } catch (error) {
+            select.value = savedValue;
+            alert(error.message || 'No se pudo guardar el proyecto.');
+        } finally {
+            select.disabled = false;
+        }
+    });
+});
+
 document.querySelectorAll('.save-regime-extra').forEach(button => {
     button.addEventListener('click', async () => {
         const row = button.closest('.regime-overtime-day');

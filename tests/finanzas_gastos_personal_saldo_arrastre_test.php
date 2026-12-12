@@ -131,6 +131,41 @@ try {
     $emptyUnregistered = personal_balance_ledger($workerId, ['2026-11-01']);
     $check(!isset($emptyUnregistered['daily']['2026-11-01']) && $emptyUnregistered['openings']['2026-11'] === null,
         'Una fila vacía no crea un saldo cero si todavía no existe inicial ni movimiento.');
+    $projectStmt = $pdo->prepare('SELECT id FROM attendance_projects WHERE name=? LIMIT 1');
+    $projectStmt->execute(['SHOUGANG - BEIJING']);
+    $perDiemProject = (int) $projectStmt->fetchColumn();
+    if (!$perDiemProject) {
+        $pdo->prepare('INSERT INTO attendance_projects(name) VALUES(?)')->execute(['SHOUGANG - BEIJING']);
+        $perDiemProject = (int) $pdo->lastInsertId();
+    }
+    $pdo->prepare("INSERT INTO attendance_daily_project_overrides(worker_id,work_date,project_id) VALUES(?,'2026-11-30',?)")
+        ->execute([$workerId, $perDiemProject]);
+    $adjustedProject = personal_balance_ledger($workerId, ['2026-11-29','2026-11-30'], ['2026-12']);
+    $check($adjustedProject['daily']['2026-11-29'] === $withoutNovember['daily']['2026-11-29']
+        && $adjustedProject['openings']['2026-12'] === $withoutNovember['openings']['2026-12'] - 4000,
+        'El proyecto corregido afecta el viático de su fecha y el saldo posterior, sin alterar el día anterior.');
+    $entryStmt = $pdo->prepare("SELECT id FROM attendance_marks WHERE worker_id=? AND mark_date='2026-11-30' AND mark_type='entrada' LIMIT 1");
+    $entryStmt->execute([$workerId]);
+    $entryId = (int) $entryStmt->fetchColumn();
+    $pdo->prepare("INSERT INTO attendance_marks(assignment_id,worker_id,location_id,schedule_id,project_id,mark_type,mark_date,mark_time,marked_at,latitude,longitude,accuracy_meters,distance_meters) VALUES(?,?,?,?,?,'salida','2026-11-30','12:00:00','2026-12-03 12:00:00',0,0,5,0)")
+        ->execute([$assignmentId,$workerId,$locationId,$scheduleId,$noPerDiemId]);
+    $exitId = (int) $pdo->lastInsertId();
+    $pdo->prepare("INSERT INTO attendance_work_segments(entry_mark_id,worker_id,work_date,capture_mode,exit_mark_id) VALUES(?,?,'2026-11-30','legacy',?)")
+        ->execute([$entryId,$workerId,$exitId]);
+    $beforeContinuation = personal_balance_ledger($workerId, ['2026-12-02']);
+    $pdo->prepare("INSERT INTO attendance_daily_project_overrides(worker_id,work_date,project_id) VALUES(?,'2026-12-02',?)")
+        ->execute([$workerId,$perDiemProject]);
+    $continuations = personal_continuation_per_diem_days($workerId, '2026-12-01', '2026-12-31',
+        personal_daily_project_names($workerId, '2026-12-01', '2026-12-31'));
+    $check(($continuations['2026-12-02'] ?? '') === 'SHOUGANG - BEIJING',
+        'Una continuidad con proyecto diario debe generar viático aunque no tenga nueva marcación.');
+    $continuedLedger = personal_balance_ledger($workerId, ['2026-12-02']);
+    $check(($continuedLedger['daily']['2026-12-02'] ?? null) === $beforeContinuation['daily']['2026-12-02'],
+        'Un viático manual conserva prioridad sobre el cálculo automático de la continuidad.');
+    $pdo->prepare("UPDATE finance_personal_per_diem_edits SET amount_override=NULL WHERE worker_id=? AND mark_date='2026-12-02'")->execute([$workerId]);
+    $automaticLedger = personal_balance_ledger($workerId, ['2026-12-02']);
+    $check(($automaticLedger['daily']['2026-12-02'] ?? null) === $beforeContinuation['daily']['2026-12-02'] - 2000,
+        'Sin viático manual, la continuidad aplica una vez el importe automático de S/ 40 en lugar de S/ 20.');
 } finally {
     if (ob_get_level() > 0) ob_end_clean();
     $pdo->rollBack();

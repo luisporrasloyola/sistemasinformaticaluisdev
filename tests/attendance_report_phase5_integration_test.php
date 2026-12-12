@@ -89,6 +89,17 @@ try {
     };
     $baseReport = attendance_report_build('2026-11-25','2026-11-27',$worker);
     $base = $rowsFor($baseReport);
+    $pdo->prepare('INSERT INTO attendance_projects(name) VALUES(?)')->execute([$token.'_override']);
+    $overrideProject = (int) $pdo->lastInsertId();
+    $pdo->prepare("INSERT INTO attendance_daily_project_overrides(worker_id,work_date,project_id) VALUES(?,'2026-11-25',?)")
+        ->execute([$worker, $overrideProject]);
+    $projectRows = $rowsFor(attendance_report_build('2026-11-25','2026-11-27',$worker));
+    $check($projectRows['2026-11-25']['project'] === $token.'_override'
+        && (int) $projectRows['2026-11-25']['daily_project_id'] === $overrideProject
+        && $projectRows['2026-11-26']['project'] === $base['2026-11-26']['project']
+        && $projectRows['2026-11-25']['worked_minutes'] === $base['2026-11-25']['worked_minutes'],
+        'El proyecto diario cambia solo la fecha seleccionada sin modificar las horas.');
+    $pdo->prepare('DELETE FROM attendance_daily_project_overrides WHERE worker_id=?')->execute([$worker]);
     $check($base['2026-11-25']['worked_minutes']===660
         && $base['2026-11-25']['accumulation_overtime_minutes']===150
         && $base['2026-11-25']['overtime_minutes']===150,

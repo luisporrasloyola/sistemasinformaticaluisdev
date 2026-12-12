@@ -6841,6 +6841,8 @@ input[type="checkbox"]:active {
 .individual-report-table.attendance-daily-grid .report-design-schedule small{display:block;min-width:0;max-width:none;color:#123a91;font-size:9px;font-weight:600;white-space:nowrap}
 .attendance-daily-grid .report-design-tolerance > span{display:inline-block;padding:5px 6px;border:1px solid #a7e8c0;border-radius:9px;background:#dcfce7;color:#155e35;font-size:10px;font-weight:700;white-space:nowrap}
 .attendance-daily-grid .report-design-project{color:#123a91;font-size:10px;font-weight:700;overflow-wrap:anywhere}
+.attendance-daily-grid .report-daily-project{width:100%;min-width:82px;max-width:125px;padding:3px 2px;border:1px solid #c8d9f1;border-radius:4px;background:#fff;color:#123a91;font-size:10px;font-weight:600;cursor:pointer}
+.attendance-daily-grid .report-daily-project:disabled{opacity:.65;cursor:wait}
 .attendance-daily-grid .report-overtime-cell {
     min-width: 85px;
 }
