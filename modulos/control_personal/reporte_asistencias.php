@@ -388,7 +388,6 @@ document.addEventListener('DOMContentLoaded', () => {
                     <td class="attendance-time-cell report-worked-cell">
                         <?php $hasWorkedTotal = ($row['entry'] !== '-' && $row['exit'] !== '-') || !empty($row['segment_worked']) || !empty($row['holiday_schedule_credit']); ?>
                         <?php if ($hasWorkedTotal): ?><strong class="report-worked-total"><?= e(attendance_report_minutes_label((int) $row['worked_minutes'])) ?></strong><?php else: ?>-<?php endif; ?>
-                        <?php if (count($row['mark_pairs'] ?? []) > 1): ?><small class="d-block text-muted">Horas de esta fecha · <?= count($row['mark_pairs']) ?> tramos</small><?php endif; ?>
                         <?php if (!empty($row['holiday_cross_date_review'])): ?><small class="d-block text-warning-emphasis">Revisar crédito de feriado nocturno</small><?php endif; ?>
                         <?php if (!empty($row['lunch_deduction_minutes'])): ?><small class="report-worked-break<?= !empty($row['hour_adjustment_applied']) ? ' is-offset' : '' ?>">− <?= e(attendance_report_minutes_label((int) $row['lunch_deduction_minutes'])) ?> (break)</small><?php endif; ?>
                         <?php if ($canAdjustWorked && (((int) ($row['base_worked_minutes'] ?? 0) > 0 && (($row['entry'] !== '-' && $row['exit'] !== '-') || !empty($row['segment_worked']))) || !empty($row['hour_adjustment_selected']))): ?>
