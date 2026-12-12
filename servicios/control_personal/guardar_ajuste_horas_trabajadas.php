@@ -32,7 +32,7 @@ try {
     if (!$report['worker']) throw new DomainException('No se encontró al trabajador.');
     $eligible = [];
     foreach ($report['individual_rows'] as $row) {
-        if ((int) ($row['base_worked_minutes'] ?? 0) > 0 && (($row['entry'] !== '-' && $row['exit'] !== '-') || !empty($row['segment_worked']) || !empty($row['holiday_schedule_credit']))) $eligible[(string) $row['date']] = true;
+        if ((int) ($row['base_worked_minutes'] ?? 0) > 0 && (($row['entry'] !== '-' && $row['exit'] !== '-') || !empty($row['segment_worked']))) $eligible[(string) $row['date']] = true;
     }
     if (array_diff_key(array_filter($requested), $eligible)) throw new DomainException('Una fecha ya no tiene horas trabajadas elegibles. Actualice el reporte.');
     $userId = (int) (current_user()['id'] ?? 0) ?: null;

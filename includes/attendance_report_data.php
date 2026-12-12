@@ -333,16 +333,6 @@ function attendance_report_worked_after_lunch(int $workedMinutes, bool $complete
     return $completed ? max(0, $workedMinutes - 60) : max(0, $workedMinutes);
 }
 
-/** Feriado de calendario sin marcaciones: acredita el horario, sin inventar extras. */
-function attendance_report_holiday_calendar_credit(int $scheduledMinutes, bool $doubleEnabled): array
-{
-    $gross = max(0, $scheduledMinutes) * ($doubleEnabled ? 2 : 1);
-    return [
-        'worked_minutes' => attendance_report_worked_after_lunch($gross, true),
-        'lunch_deduction_minutes' => min(60, $gross),
-    ];
-}
-
 function attendance_report_note(int $workerId, string $dateFrom, string $dateTo): ?array
 {
     try {
@@ -882,17 +872,11 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 if (!$allowRegimeExitExtra) $exitOvertimeMinutes = 0;
                 $overtimeMinutes = $earlyOvertimeMinutes + $exitOvertimeMinutes;
             }
-            $holidayScheduleCredit = $eventType === 'holiday' && !$entry && !$exit && !$activeSegmentDay
-                && $scheduleDay && $date < $today;
-            if ($holidayScheduleCredit) {
-                $holidayCredit = attendance_report_holiday_calendar_credit($scheduledMinutes, $holidayDoubleEnabled);
-                $workedMinutes = $holidayCredit['worked_minutes'];
-                $lunchDeductionMinutes = $holidayCredit['lunch_deduction_minutes'];
-            } else {
-                $completedForLunch = (bool) ($entry && $exit);
-                $lunchDeductionMinutes = $completedForLunch ? min(60, $workedMinutes) : 0;
-                $workedMinutes = attendance_report_worked_after_lunch($workedMinutes, $completedForLunch);
-            }
+            // Un feriado sin marcaciones no representa horas trabajadas.
+            $holidayScheduleCredit = false;
+            $completedForLunch = (bool) ($entry && $exit);
+            $lunchDeductionMinutes = $completedForLunch ? min(60, $workedMinutes) : 0;
+            $workedMinutes = attendance_report_worked_after_lunch($workedMinutes, $completedForLunch);
             if ($activeSegmentDay) {
                 $workedMinutes = (int) $segmentDay['net_minutes'];
                 $lunchDeductionMinutes = (int) $segmentDay['break_minutes'];
@@ -900,7 +884,7 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
             if ($holidayCalendarOnlyMarks) $lateMinutes = 0;
             $baseWorkedMinutes = $workedMinutes;
             $hourAdjustmentSelected = !empty($workedHourAdjustments[$id][$date]);
-            $hourAdjustmentApplied = $hourAdjustmentSelected && $workedMinutes > 0 && (($entry && $exit) || $activeSegmentDay || $holidayScheduleCredit);
+            $hourAdjustmentApplied = $hourAdjustmentSelected && $workedMinutes > 0 && (($entry && $exit) || $activeSegmentDay);
             $workedDoubleSelected = isset($workedHourDoublings[$date]);
             $extraDayNumber = (int) ($extraDaysByWorker[$id][$date] ?? 0);
             $extraDay = $extraDayNumber > 0 && ($entry || $exit || $activeSegmentDay) && $date < $today

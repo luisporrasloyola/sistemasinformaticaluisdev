@@ -53,6 +53,19 @@ try {
             $workDate,substr($stamp,11),$stamp,'fixture/'.$token.'.jpg']);
         return (int) $pdo->lastInsertId();
     };
+    $pdo->prepare("INSERT INTO attendance_calendar_days
+        (calendar_date,end_date,event_type,name,scope_type,company_id,worker_id,status)
+        VALUES ('2026-11-25','2026-11-25','holiday',?,'worker',NULL,?,1)")
+        ->execute([$token,$worker]);
+    $emptyHolidayReport = attendance_report_build('2026-11-25','2026-11-25',$worker);
+    $emptyHoliday = $emptyHolidayReport['individual_rows'][0];
+    $check(($emptyHoliday['calendar_event_type'] ?? '') === 'holiday'
+        && (int) $emptyHoliday['worked_minutes'] === 0
+        && (int) $emptyHoliday['overtime_minutes'] === 0
+        && (int) $emptyHoliday['lunch_deduction_minutes'] === 0
+        && (int) $emptyHolidayReport['summary']['worked_minutes'] === 0,
+        'Un feriado sin marcaciones no debe acreditar horas, extras ni almuerzo.');
+    $pdo->prepare('DELETE FROM attendance_calendar_days WHERE worker_id=? AND name=?')->execute([$worker,$token]);
     foreach ([
         ['2026-11-25 08:00:00','2026-11-25 15:00:00','day'],
         ['2026-11-25 19:00:00','2026-11-26 07:00:00','night'],
