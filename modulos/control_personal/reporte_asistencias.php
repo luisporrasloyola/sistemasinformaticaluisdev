@@ -389,11 +389,9 @@ document.addEventListener('DOMContentLoaded', () => {
                         <?php $hasWorkedTotal = ($row['entry'] !== '-' && $row['exit'] !== '-') || !empty($row['segment_worked']) || !empty($row['holiday_schedule_credit']); ?>
                         <?php if ($hasWorkedTotal): ?><strong class="report-worked-total"><?= e(attendance_report_minutes_label((int) $row['worked_minutes'])) ?></strong><?php else: ?>-<?php endif; ?>
                         <?php if (count($row['mark_pairs'] ?? []) > 1): ?><small class="d-block text-muted">Horas de esta fecha · <?= count($row['mark_pairs']) ?> tramos</small><?php endif; ?>
-                        <?php if (!empty($row['holiday_double_applied']) && !empty($row['holiday_schedule_credit'])): ?><small class="d-block text-primary">Horario ×2 por feriado</small><?php endif; ?>
-                        <?php if (!empty($row['holiday_schedule_credit'])): ?><small class="d-block text-muted">Crédito de feriado según horario</small><?php endif; ?>
                         <?php if (!empty($row['holiday_cross_date_review'])): ?><small class="d-block text-warning-emphasis">Revisar crédito de feriado nocturno</small><?php endif; ?>
                         <?php if (!empty($row['lunch_deduction_minutes'])): ?><small class="report-worked-break<?= !empty($row['hour_adjustment_applied']) ? ' is-offset' : '' ?>">− <?= e(attendance_report_minutes_label((int) $row['lunch_deduction_minutes'])) ?> (break)</small><?php endif; ?>
-                        <?php if ($canAdjustWorked && (((int) ($row['base_worked_minutes'] ?? 0) > 0 && (($row['entry'] !== '-' && $row['exit'] !== '-') || !empty($row['segment_worked']))) || !empty($row['hour_adjustment_selected']))): ?>
+                        <?php if ($canAdjustWorked && (((int) ($row['base_worked_minutes'] ?? 0) > 0 && (($row['entry'] !== '-' && $row['exit'] !== '-') || !empty($row['segment_worked']) || !empty($row['holiday_schedule_credit']))) || !empty($row['hour_adjustment_selected']))): ?>
                         <label class="report-worked-hour-control" title="Agregar una hora a las horas trabajadas de esta fecha"><input type="checkbox" class="form-check-input hour-adjustment-day" value="<?= e((string) $row['date']) ?>" data-saved="<?= !empty($row['hour_adjustment_selected']) ? '1' : '0' ?>" <?= !empty($row['hour_adjustment_selected']) ? 'checked' : '' ?> aria-label="Agregar una hora al <?= e(date('d/m/Y', strtotime((string) $row['date']))) ?>"><span>+1</span></label>
                         <?php endif; ?>
                     </td>

@@ -900,7 +900,7 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
             if ($holidayCalendarOnlyMarks) $lateMinutes = 0;
             $baseWorkedMinutes = $workedMinutes;
             $hourAdjustmentSelected = !empty($workedHourAdjustments[$id][$date]);
-            $hourAdjustmentApplied = $hourAdjustmentSelected && $workedMinutes > 0 && (($entry && $exit) || $activeSegmentDay);
+            $hourAdjustmentApplied = $hourAdjustmentSelected && $workedMinutes > 0 && (($entry && $exit) || $activeSegmentDay || $holidayScheduleCredit);
             $workedDoubleSelected = isset($workedHourDoublings[$date]);
             $extraDayNumber = (int) ($extraDaysByWorker[$id][$date] ?? 0);
             $extraDay = $extraDayNumber > 0 && ($entry || $exit || $activeSegmentDay) && $date < $today
