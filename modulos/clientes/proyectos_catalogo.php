@@ -14,8 +14,14 @@ try {
         $existing = db()->prepare('SELECT id FROM client_project_catalog WHERE name = ?');
         $existing->execute([$name]);
         if ($existing->fetchColumn()) throw new DomainException('Este proyecto ya existe.');
-        db()->prepare('INSERT INTO client_project_catalog (name) VALUES (?)')->execute([$name]);
-        echo json_encode(['ok' => true, 'id' => (int) db()->lastInsertId(), 'name' => $name], JSON_UNESCAPED_UNICODE);
+        if (!current_user_can_module('control_personal.proyectos')) throw new DomainException('No tiene permiso para crear proyectos en Control de personal.');
+        $pdo = db();
+        $pdo->beginTransaction();
+        $pdo->prepare('INSERT INTO client_project_catalog (name) VALUES (?)')->execute([$name]);
+        $catalogId = (int) $pdo->lastInsertId();
+        $pdo->prepare('INSERT INTO attendance_projects (name, status) VALUES (?, 1) ON DUPLICATE KEY UPDATE status=1')->execute([$name]);
+        $pdo->commit();
+        echo json_encode(['ok' => true, 'id' => $catalogId, 'name' => $name], JSON_UNESCAPED_UNICODE);
     } elseif ($action === 'delete' || $action === 'delete_attendance') {
         $id = max(0, (int) ($_POST['project_id'] ?? 0));
         if (!$id) throw new DomainException('Seleccione un proyecto válido.');
