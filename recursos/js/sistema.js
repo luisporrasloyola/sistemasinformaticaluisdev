@@ -303,9 +303,11 @@ if (earlyOvertimeToolbar) {
     const dateLabel = (date) => `${date.slice(8, 10)}/${date.slice(5, 7)}/${date.slice(0, 4)}`;
     const refreshSelectAll = () => {
         const pendingChanges = selectedDays().length;
-        selectAll.checked = checkboxes.length > 0 && checkboxes.every((checkbox) => checkbox.checked);
-        selectAll.indeterminate = checkboxes.some((checkbox) => checkbox.checked) && !selectAll.checked;
-        selectAll.disabled = checkboxes.length === 0;
+        if (selectAll) {
+            selectAll.checked = checkboxes.length > 0 && checkboxes.every((checkbox) => checkbox.checked);
+            selectAll.indeterminate = checkboxes.some((checkbox) => checkbox.checked) && !selectAll.checked;
+            selectAll.disabled = checkboxes.length === 0;
+        }
         saveButton.disabled = pendingChanges === 0;
         if (selectionStatus) {
             selectionStatus.textContent = checkboxes.length === 0
@@ -315,7 +317,7 @@ if (earlyOvertimeToolbar) {
                     : `${pendingChanges} cambio${pendingChanges === 1 ? '' : 's'} pendiente${pendingChanges === 1 ? '' : 's'} de guardar.`;
         }
     };
-    selectAll.addEventListener('change', () => {
+    selectAll?.addEventListener('change', () => {
         checkboxes.forEach((checkbox) => { checkbox.checked = selectAll.checked; });
         refreshSelectAll();
     });
@@ -446,6 +448,48 @@ if (hourAdjustmentToolbar) {
         }
     });
 }
+
+// Copia visual de la cabecera: acompaña al scroll de la página y al horizontal de la tabla.
+(() => {
+    const wrapper = document.querySelector('.attendance-daily-scroll');
+    const table = wrapper?.querySelector('.attendance-daily-grid');
+    const header = table?.tHead;
+    if (!wrapper || !table || !header) return;
+    const floating = document.createElement('div');
+    floating.className = 'attendance-daily-floating-header';
+    floating.setAttribute('aria-hidden', 'true');
+    floating.hidden = true;
+    const clone = document.createElement('table');
+    clone.className = table.className;
+    const columns = document.createElement('colgroup');
+    const originalCells = [...header.querySelectorAll('th')];
+    originalCells.forEach(() => columns.append(document.createElement('col')));
+    clone.append(columns, header.cloneNode(true));
+    floating.append(clone);
+    document.body.append(floating);
+    let scheduled = false;
+    const update = () => {
+        scheduled = false;
+        const box = wrapper.getBoundingClientRect();
+        const original = header.getBoundingClientRect();
+        const left = Math.max(0, box.left);
+        const right = Math.min(window.innerWidth, box.right);
+        const visible = original.top < 0 && box.bottom > original.height && right > left;
+        floating.hidden = !visible;
+        if (!visible) return;
+        floating.style.left = `${left}px`;
+        floating.style.width = `${right - left}px`;
+        clone.style.width = `${table.getBoundingClientRect().width}px`;
+        clone.style.transform = `translateX(${table.getBoundingClientRect().left - left}px)`;
+        originalCells.forEach((cell, index) => { columns.children[index].style.width = `${cell.getBoundingClientRect().width}px`; });
+    };
+    const schedule = () => { if (!scheduled) { scheduled = true; requestAnimationFrame(update); } };
+    window.addEventListener('scroll', schedule, {passive: true});
+    window.addEventListener('resize', schedule, {passive: true});
+    wrapper.addEventListener('scroll', schedule, {passive: true});
+    if (window.ResizeObserver) new ResizeObserver(schedule).observe(table);
+    schedule();
+})();
 
 const attendanceReportNoteForm = document.getElementById('attendanceReportNoteForm');
 if (attendanceReportNoteForm) {

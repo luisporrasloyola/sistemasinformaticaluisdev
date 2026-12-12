@@ -6771,6 +6771,26 @@ input[type="checkbox"]:active {
     white-space: nowrap;
 }
 
+/* Los datos de una misma fila corresponden al mismo tramo. */
+.attendance-daily-grid .report-segment-location,
+.attendance-daily-grid .report-segment-time,
+.attendance-daily-grid .report-segment-duration { vertical-align: top; }
+.attendance-daily-grid .report-segment-count,
+.attendance-daily-grid .report-segment-count-space { display: block; height: 16px; margin-bottom: 3px; }
+.attendance-daily-grid .report-segment-location { width: 90px; min-width: 90px; }
+.attendance-daily-grid .report-segment-location.is-entry { position: relative; }
+.attendance-daily-grid .report-segment-count { position: relative; z-index: 1; width: calc(200% + 8px); border-radius: 10px; background: #dcd9f4; color: #494475; text-align: center; font-size: 9px; line-height: 16px; white-space: nowrap; }
+.attendance-daily-grid .report-pair-location { display: flex; align-items: flex-start; gap: 4px; min-height: 36px; color: #174691; font-size: 10px; line-height: 1.25; overflow-wrap: anywhere; }
+.attendance-daily-grid .report-pair-location i { flex: 0 0 auto; margin-top: 2px; font-size: 9px; }
+.attendance-daily-grid .report-segment-location.is-entry i { color: #16a34a; }
+.attendance-daily-grid .report-segment-location.is-exit i { color: #1688df; }
+.attendance-daily-grid .report-segment-time .report-pair-mark::before { content: '•'; display: inline-block; margin-right: 5px; color: #16a34a; }
+.attendance-daily-grid .report-segment-time.is-exit .report-pair-mark::before { color: #2563eb; }
+.attendance-daily-grid .report-segment-duration .report-pair-duration { color: #0b347b; font-weight: 700; }
+.attendance-daily-grid .report-pair-location:not(:last-of-type),
+.attendance-daily-grid .report-pair-mark:not(:last-of-type),
+.attendance-daily-grid .report-pair-duration:not(:last-of-type) { border-bottom: 1px solid #dce5f0; }
+
 .attendance-daily-grid tr > th:not(:last-child),
 .attendance-daily-grid tr > td:not(:last-child) {
     border-right: 1px solid #dce5f0;
@@ -6784,14 +6804,66 @@ input[type="checkbox"]:active {
 .individual-report-table.attendance-daily-grid > :not(caption) > * > * {
     padding: 6px 4px;
 }
+.individual-report-table.attendance-daily-grid > tbody > tr:nth-child(even) > td:not(.report-lateness-cell) {
+    --bs-table-bg: #eaf4fc;
+    background-color: #eaf4fc;
+}
 .individual-report-table.attendance-daily-grid thead th {
+    background: #08265d;
+    color: #fff;
+    border-bottom: 2px solid #547cd0;
+    border-right-color: rgba(255,255,255,.18);
+    padding: 7px 4px;
+    text-align: center;
+    vertical-align: middle;
     font-size: 10px;
-    line-height: 1.2;
+    line-height: 1.15;
+    text-transform: none;
     white-space: normal;
 }
+.attendance-daily-grid .attendance-heading-content{display:flex;min-height:38px;flex-direction:column;align-items:center;justify-content:center;gap:4px}
+.attendance-daily-grid .attendance-heading-content i{font-size:14px;color:#fff}
+.attendance-daily-grid .attendance-heading-content i.is-entry{color:#6fef86}
+.attendance-daily-grid .attendance-heading-content i.is-exit{color:#69caff}
+.attendance-daily-scroll{overflow-x:auto}
+.attendance-daily-floating-header{position:fixed;top:0;z-index:50;overflow:hidden;pointer-events:none;box-shadow:0 3px 7px rgba(15,23,42,.16)}
+.attendance-daily-floating-header table{margin:0;table-layout:fixed}
+.attendance-daily-grid thead .report-early-overtime-select{min-width:30px;width:30px}
+.attendance-daily-grid .report-design-date,
+.attendance-daily-grid .report-design-weekday,
+.attendance-daily-grid .report-design-schedule,
+.attendance-daily-grid .report-design-tolerance { text-align:center; vertical-align:middle; }
+.attendance-daily-grid .report-design-date{color:#123a91;font-weight:800;line-height:1.2;white-space:nowrap}
+.attendance-daily-grid .report-design-date > span{display:block}
+.attendance-daily-grid .report-design-day{display:inline-block;padding:5px 7px;border-radius:9px;background:#dbeafe;color:#1d4ed8;font-weight:700;white-space:nowrap}
+.attendance-daily-grid .report-design-day.is-sunday{background:#fee2e2;color:#b91c1c}
+.attendance-daily-grid .report-design-schedule{color:#123a91;font-size:10px;line-height:1.25;white-space:nowrap}
+.individual-report-table.attendance-daily-grid .report-design-schedule small{display:block;min-width:0;max-width:none;color:#123a91;font-size:9px;font-weight:600;white-space:nowrap}
+.attendance-daily-grid .report-design-tolerance > span{display:inline-block;padding:5px 6px;border:1px solid #a7e8c0;border-radius:9px;background:#dcfce7;color:#155e35;font-size:10px;font-weight:700;white-space:nowrap}
+.attendance-daily-grid .report-design-project{color:#123a91;font-size:10px;font-weight:700;overflow-wrap:anywhere}
 .attendance-daily-grid .report-overtime-cell {
     min-width: 85px;
 }
+.attendance-daily-grid .report-early-overtime-control{display:flex;margin-top:4px;align-items:center}
+.attendance-daily-grid .report-early-overtime-control .early-overtime-day{float:none;margin:0;width:15px;height:15px;border-radius:50%;border-color:#4974dc;cursor:pointer}
+.attendance-daily-grid .report-early-overtime-control .early-overtime-day:checked{background-color:#2563eb;border-color:#2563eb}
+.attendance-daily-grid .report-overtime-double-control{position:relative;display:table;margin:0 auto 4px;cursor:pointer}
+.attendance-daily-grid .report-overtime-double-control input{position:absolute;width:1px;height:1px;opacity:0}
+.attendance-daily-grid .report-overtime-double-control span{display:inline-flex;min-width:34px;min-height:19px;align-items:center;justify-content:center;padding:2px 8px;border:1px solid #5576ee;border-radius:999px;background:#fff;color:#3456cb;font-size:10px;font-weight:700;line-height:1}
+.attendance-daily-grid .report-overtime-double-control input:checked + span{background:#5576ee;color:#fff}
+.attendance-daily-grid .report-overtime-double-control input:focus-visible + span{outline:2px solid #1d4ed8;outline-offset:2px}
+.attendance-daily-grid .report-overtime-total{display:block;text-align:center;color:#123a91;white-space:nowrap}
+.attendance-daily-grid .report-overtime-breakdown{display:block;text-align:center;white-space:nowrap;font-size:9px;color:#31518a}
+.attendance-daily-grid .report-worked-cell{text-align:center;vertical-align:middle}
+.individual-report-table.attendance-daily-grid tbody td.report-lateness-cell{background-color:#fff3df;color:#123a91;text-align:center;font-weight:700}
+.attendance-daily-grid .report-worked-total{display:inline-block;padding:6px 9px;border-radius:10px;background:#083888;color:#fff;box-shadow:0 3px 7px rgba(8,56,136,.2);white-space:nowrap}
+.individual-report-table.attendance-daily-grid .report-worked-break{display:block;min-width:0;max-width:none;margin-top:4px;color:#31518a;font-size:9px;font-weight:500;white-space:nowrap}
+.attendance-daily-grid .report-worked-break.is-offset{text-decoration:line-through}
+.attendance-daily-grid .report-worked-hour-control{position:relative;display:table;margin:4px auto 0;cursor:pointer}
+.attendance-daily-grid .report-worked-hour-control input{position:absolute;width:1px;height:1px;opacity:0}
+.attendance-daily-grid .report-worked-hour-control span{display:inline-flex;min-width:34px;min-height:19px;align-items:center;justify-content:center;padding:2px 8px;border:1px solid #5576ee;border-radius:999px;background:#fff;color:#3456cb;font-size:10px;font-weight:700;line-height:1}
+.attendance-daily-grid .report-worked-hour-control input:checked + span{background:#5576ee;color:#fff}
+.attendance-daily-grid .report-worked-hour-control input:focus-visible + span{outline:2px solid #1d4ed8;outline-offset:2px}
 .attendance-daily-grid .report-overtime-cell small,
 .attendance-daily-grid .attendance-time-cell small {
     font-size: 10px;

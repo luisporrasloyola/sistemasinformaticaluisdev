@@ -44,9 +44,9 @@ function attendance_report_pair_display(array $pair, string $date, string $type)
     if ($actualDate === $date) {
         return ['time' => (string) $pair[$type . '_time'], 'detail' => attendance_report_stamp_date($stamp)];
     }
+    // La hora representa el límite de la fecha de la fila, no una marcación nueva.
     return ['time' => $type === 'entry' ? '00:00' : '24:00',
-        'detail' => ($type === 'entry' ? 'Entrada: ' : 'Salida: ')
-            . attendance_report_stamp_date($stamp) . ' ' . substr($stamp, 11, 5)];
+        'detail' => attendance_report_stamp_date($date)];
 }
 
 function attendance_report_trips_by_date(array $trips): array
