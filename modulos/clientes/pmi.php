@@ -4,16 +4,22 @@ require_once __DIR__ . '/../../config/database.php';
 require_once __DIR__ . '/../../includes/status_alerts.php';
 require_once __DIR__ . '/pmi_project_scope.php';
 require_module_access('clientes.pmi');
+$projectManagement = ($_GET['gestion_proyecto'] ?? '') === '1';
+if ($projectManagement) require_module_access('clientes.informacion_proyectos');
 
 $clientId = max(0, (int) ($_GET['cliente_id'] ?? 0));
 $requestedTab = $_GET['tab'] ?? 'requisitos';
 $activeTab = in_array($requestedTab, ['requisitos', 'formatos', 'personal'], true) ? $requestedTab : 'requisitos';
+if ($projectManagement && $activeTab === 'personal') $activeTab = 'requisitos';
 $client = null;
 $contacts = [];
 $clientProjects = [];
 $projectId = 0;
 $general = ['personal' => [], 'equipos' => []];
 $positionRequirements = [];
+$equipmentRequirements = [];
+$activeEquipmentId = 0;
+$legacyEquipmentDocuments = [];
 $activePositionId = 0;
 $activeGeneralCategory = ($_GET['categoria'] ?? '') === 'equipos' ? 'equipos' : 'personal';
 $baseDocuments = [];
@@ -49,9 +55,16 @@ if ($clientId) {
         JOIN maquinaria_documentos_catalogo dc ON dc.id = gi.source_id
         WHERE gi.client_id = :id AND gi.project_id = :project_id AND gi.category = 'equipos' ORDER BY dc.nombre, gi.source_id");
     $stmt->execute(['id' => $clientId, 'project_id' => $projectId]);
-    foreach ($stmt->fetchAll() as $row) {
-        if ($row['category'] === 'equipos' && $row['equipment_document_name'] !== null) { $general['equipos'][] = $row; }
-    }
+    foreach ($stmt->fetchAll() as $row) if ($row['equipment_document_name'] !== null) $legacyEquipmentDocuments[] = $row;
+    $stmt = db()->prepare('SELECT ge.equipment_id AS source_id, m.equipo, m.serie_placa FROM client_pmi_general_equipment ge JOIN maquinarias m ON m.id=ge.equipment_id WHERE ge.client_id=? AND ge.project_id=? ORDER BY m.equipo,m.serie_placa,m.id');
+    $stmt->execute([$clientId, $projectId]);
+    $general['equipos'] = $stmt->fetchAll();
+    $equipmentIds = array_map('intval', array_column($general['equipos'], 'source_id'));
+    $requestedEquipmentId = (int) ($_GET['equipo_id'] ?? 0);
+    $activeEquipmentId = in_array($requestedEquipmentId, $equipmentIds, true) ? $requestedEquipmentId : ($equipmentIds[0] ?? 0);
+    $stmt = db()->prepare('SELECT er.equipment_id, er.document_id, dc.nombre FROM client_pmi_general_equipment_requirements er JOIN maquinaria_documentos_catalogo dc ON dc.id=er.document_id WHERE er.client_id=? AND er.project_id=? ORDER BY er.equipment_id, er.sort_order,dc.nombre,dc.id');
+    $stmt->execute([$clientId, $projectId]);
+    foreach ($stmt as $row) $equipmentRequirements[(int) $row['equipment_id']][] = $row;
     $stmt = db()->prepare('SELECT d.id, d.name, bc.id AS catalog_id, d.registration_date, d.start_date, d.end_date, d.file_path, d.created_at, COALESCE(u.name, \'—\') AS registered_by, fi.folder_id FROM client_pmi_base_documents d LEFT JOIN users u ON u.id = d.registered_by_user_id LEFT JOIN client_pmi_base_folder_items fi ON fi.document_id = d.id LEFT JOIN client_pmi_base_catalog bc ON bc.client_id = d.client_id AND bc.project_id = d.project_id AND bc.name = d.name WHERE d.client_id = :id AND d.project_id = :project_id ORDER BY d.name, d.id');
     $stmt->execute(['id' => $clientId, 'project_id' => $projectId]);
     $baseDocuments = $stmt->fetchAll();
@@ -74,6 +87,19 @@ if ($clientId) {
 }
 require __DIR__ . '/../../includes/header.php';
 ?>
+<?php if ($projectManagement): ?>
+<style>
+.sidebar,.sidebar-backdrop,.topbar,.page-title,.pmi-client-selector,.pmi-client-profile-column,.client-pmi-tabs [data-tab="personal"] {display:none!important}
+.app-main{margin:0!important;width:100%!important;min-width:0!important;padding:0!important}
+.pmi-work-column{width:100%!important;max-width:100%!important;flex:0 0 100%!important}
+</style>
+<?php elseif ($activeTab !== 'personal'): ?>
+<style>
+.client-pmi-general-add,.client-pmi-position-add,#createBaseFolder,#addBaseDocument,#createFormatFolder,#addFormatDocument,.edit-base-document,.edit-format-document,.edit-base-folder,.edit-format-folder,
+.client-pmi-view form[action*="pmi_guardar.php"],.client-pmi-view form[action*="pmi_formatos_guardar.php"] {display:none!important}
+.client-pmi-draggable-requirement {cursor:default!important}
+</style>
+<?php endif; ?>
 <style>
 .client-pmi-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px}
 .client-pmi-tabs button{min-height:34px;border-radius:18px;font-weight:700;font-size:.74rem;letter-spacing:.015em;padding:6px 15px;background:#fff;transition:background .15s ease,box-shadow .15s ease,transform .15s ease}
@@ -449,7 +475,7 @@ require __DIR__ . '/../../includes/header.php';
 .habilitation-no-validity b{color:#31475e}
 </style>
 <div class="page-title"><div><h1>Requisitos PMI Clientes</h1><p>Control documentario por cliente.</p></div></div>
-<div class="work-panel mb-3">
+<div class="work-panel mb-3 pmi-client-selector">
     <label class="form-label" for="clientSearch">Buscar por razón social o RUC</label>
     <select class="form-select" id="clientSearch" aria-label="Buscar cliente por razón social o RUC">
         <option></option>
@@ -458,7 +484,7 @@ require __DIR__ . '/../../includes/header.php';
 </div>
 <?php if ($client): ?>
 <div class="row g-3">
-    <div class="col-lg-3">
+    <div class="col-lg-3 pmi-client-profile-column">
         <div class="work-panel h-100 client-pmi-profile">
             <div class="text-center"><img class="client-pmi-profile-photo" id="clientPmiPhoto" src="<?= $client['photo_path'] ? e(APP_URL . '/' . $client['photo_path']) : APP_URL . '/recursos/imagen_referencial.php' ?>" alt="Foto del cliente" role="button" tabindex="0" aria-label="Cambiar foto del cliente" title="Cambiar foto"></div>
             <div class="client-pmi-photo-actions">
@@ -482,7 +508,7 @@ require __DIR__ . '/../../includes/header.php';
             </div>
         </div>
     </div>
-    <div class="col-lg-9">
+    <div class="col-lg-9 pmi-work-column">
         <div class="work-panel h-100">
             <div class="client-pmi-tabs" role="tablist" aria-label="Secciones PMI del cliente">
                 <button type="button" class="<?= $activeTab === 'requisitos' ? 'active' : '' ?>" data-tab="requisitos" role="tab" aria-selected="<?= $activeTab === 'requisitos' ? 'true' : 'false' ?>">REQUISITOS</button>
@@ -515,8 +541,12 @@ require __DIR__ . '/../../includes/header.php';
                                 <?php foreach ($general['personal'] as $item): ?><div class="client-pmi-position-panel" data-position-panel="<?= (int) $item['source_id'] ?>" <?= $activePositionId === (int) $item['source_id'] ? '' : 'hidden' ?>>
                                     <?php if (!empty($positionRequirements[(int) $item['source_id']])): ?><div class="client-pmi-position-requirements" data-sort-position-id="<?= (int) $item['source_id'] ?>"><?php foreach ($positionRequirements[(int) $item['source_id']] as $requirement): ?><span class="badge rounded-pill bg-light text-dark border client-pmi-draggable-requirement" draggable="true" data-requirement-id="<?= (int) $requirement['requirement_id'] ?>" title="Arrastrar para ordenar"><?= e($requirement['name']) ?></span><?php endforeach; ?></div><?php else: ?><p class="small text-muted mb-0">Aún no hay requisitos seleccionados para este puesto.</p><?php endif; ?>
                                 </div><?php endforeach; ?>
-                            <?php else: ?><ul><?php foreach ($general['equipos'] as $item): ?><li><?= e($item['equipment_document_name']) ?></li><?php endforeach; ?></ul><?php endif; ?>
-                        <?php else: ?><p class="text-muted small mb-0 py-3">Aún no hay <?= $category === 'personal' ? 'puestos de trabajo' : 'documentos de equipos' ?> seleccionados. Usa el botón + para agregarlos.</p><?php endif; ?>
+                            <?php else: ?>
+                                <div class="client-pmi-position-list"><?php foreach ($general['equipos'] as $item): ?><div class="client-pmi-position-group <?= $activeEquipmentId === (int) $item['source_id'] ? 'is-active' : '' ?>" data-equipment-group="<?= (int) $item['source_id'] ?>"><button class="client-pmi-position-tab" type="button" data-equipment-tab="<?= (int) $item['source_id'] ?>"><?= e($item['equipo'] . ' · ' . $item['serie_placa']) ?></button><button class="client-pmi-position-add" type="button" data-equipment-requirements="<?= (int) $item['source_id'] ?>" data-equipment-name="<?= e($item['equipo'] . ' · ' . $item['serie_placa']) ?>" title="Seleccionar documentos"><i class="fa-solid fa-plus" aria-hidden="true"></i></button></div><?php endforeach; ?></div>
+                                <?php foreach ($general['equipos'] as $item): ?><div class="client-pmi-position-panel" data-equipment-panel="<?= (int) $item['source_id'] ?>" <?= $activeEquipmentId === (int) $item['source_id'] ? '' : 'hidden' ?>><?php if (!empty($equipmentRequirements[(int) $item['source_id']])): ?><div class="client-pmi-position-requirements" data-sort-equipment-id="<?= (int) $item['source_id'] ?>"><?php foreach ($equipmentRequirements[(int) $item['source_id']] as $document): ?><span class="badge rounded-pill bg-light text-dark border client-pmi-draggable-requirement" draggable="true" data-requirement-id="<?= (int) $document['document_id'] ?>" title="Arrastrar para ordenar"><?= e($document['nombre']) ?></span><?php endforeach; ?></div><?php else: ?><p class="small text-muted mb-0">Aún no hay documentos seleccionados para este equipo.</p><?php endif; ?></div><?php endforeach; ?>
+                            <?php endif; ?>
+                        <?php else: ?><p class="text-muted small mb-0 py-3">Aún no hay <?= $category === 'personal' ? 'puestos de trabajo' : 'equipos' ?> seleccionados.</p><?php endif; ?>
+                        <?php if ($category === 'equipos' && $legacyEquipmentDocuments): ?><p class="small text-muted mt-2 mb-0">Los documentos generales anteriores se conservan para equipos sin configuración individual.</p><?php endif; ?>
                     </div>
                 <?php endforeach; ?>
                 </div>
@@ -562,6 +592,7 @@ require __DIR__ . '/../../includes/header.php';
 <?php if ($activeTab === 'requisitos'): ?>
 <div class="modal fade" id="generalPickerModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-scrollable"><form class="modal-content" method="post" action="<?= APP_URL ?>/modulos/clientes/pmi_guardar.php"><div class="modal-header"><h2 class="modal-title h5" id="generalPickerTitle">Seleccionar requisitos</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div><div class="modal-body"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="save_general"><input type="hidden" name="client_id" value="<?= $clientId ?>"><input type="hidden" name="category" id="pickerCategory"><input class="form-control mb-3" id="pickerSearch" placeholder="Buscar en la lista" aria-label="Buscar requisito"><label class="form-check mb-2"><input class="form-check-input" type="checkbox" id="pickerSelectAll"><span class="form-check-label">Seleccionar todos los visibles</span></label><div class="client-pmi-pick-list" id="pickerList"></div></div><div class="modal-footer"><button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-primary" type="submit">Guardar selección</button></div></form></div></div>
 <div class="modal fade" id="positionRequirementsModal" tabindex="-1" aria-labelledby="positionRequirementsTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-scrollable"><form class="modal-content" method="post" action="<?= e(APP_URL . '/modulos/clientes/pmi_guardar.php') ?>"><div class="modal-header"><h2 class="modal-title h5" id="positionRequirementsTitle">Seleccionar requisitos</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div><div class="modal-body"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="save_position_requirements"><input type="hidden" name="client_id" value="<?= (int) $clientId ?>"><input type="hidden" name="position_id" id="positionRequirementsId"><input class="form-control mb-3" id="positionRequirementsSearch" type="search" placeholder="Buscar requisito" aria-label="Buscar requisito"><div class="client-pmi-pick-list" id="positionRequirementsList"></div></div><div class="modal-footer"><button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-primary" type="submit">Guardar selección</button></div></form></div></div>
+<div class="modal fade" id="equipmentRequirementsModal" tabindex="-1" aria-labelledby="equipmentRequirementsTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-scrollable"><form class="modal-content" method="post" action="<?= e(APP_URL . '/modulos/clientes/pmi_guardar.php') ?>"><div class="modal-header"><h2 class="modal-title h5" id="equipmentRequirementsTitle">Documentos del equipo</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div><div class="modal-body"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="save_equipment_requirements"><input type="hidden" name="client_id" value="<?= (int) $clientId ?>"><input type="hidden" name="equipment_id" id="equipmentRequirementsId"><input class="form-control mb-3" id="equipmentRequirementsSearch" type="search" placeholder="Buscar documento"><div class="client-pmi-pick-list" id="equipmentRequirementsList"></div></div><div class="modal-footer"><button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-primary" type="submit">Guardar selección</button></div></form></div></div>
 <?php require __DIR__ . '/pmi_base_modal.php'; ?>
 <?php elseif ($activeTab === 'personal'): require __DIR__ . '/pmi_habilitaciones_modal.php'; ?>
 <?php else: $renderFormatModals = true; require __DIR__ . '/pmi_formatos_view.php'; endif; ?>
@@ -606,7 +637,10 @@ require __DIR__ . '/../../includes/header.php';
 <script>
 document.addEventListener('DOMContentLoaded', () => {
     const pmiProject = <?= (int) $projectId ?>;
-    document.querySelectorAll('[data-sort-position-id]').forEach(list => {
+    <?php if (!$projectManagement && $activeTab !== 'personal'): ?>
+    document.querySelectorAll('.client-pmi-draggable-requirement').forEach(item => { item.draggable = false; });
+    <?php endif; ?>
+    document.querySelectorAll('[data-sort-position-id], [data-sort-equipment-id]').forEach(list => {
         let dragging = null;
         let originalOrder = [];
         let savingOrder = false;
@@ -646,10 +680,11 @@ document.addEventListener('DOMContentLoaded', () => {
             body.set('csrf_token', <?= json_encode(csrf_token()) ?>);
             body.set('client_id', <?= json_encode((string) $clientId) ?>);
             body.set('proyecto_id', String(pmiProject));
-            body.set('position_id', list.dataset.sortPositionId);
+            const equipmentId = list.dataset.sortEquipmentId;
+            body.set(equipmentId ? 'equipment_id' : 'position_id', equipmentId || list.dataset.sortPositionId);
             ids.forEach(id => body.append('requirement_ids[]', id));
             try {
-                const response = await fetch(<?= json_encode(APP_URL . '/modulos/clientes/pmi_orden_requisitos.php') ?>, { method: 'POST', body });
+                const response = await fetch(equipmentId ? <?= json_encode(APP_URL . '/modulos/clientes/pmi_orden_documentos_equipo.php') ?> : <?= json_encode(APP_URL . '/modulos/clientes/pmi_orden_requisitos.php') ?>, { method: 'POST', body });
                 const result = await response.json();
                 if (!response.ok || !result.ok) throw new Error(result.message || 'No se pudo guardar el orden.');
             } catch (error) {
@@ -703,6 +738,9 @@ document.addEventListener('DOMContentLoaded', () => {
         window.location.href = url.href;
     });
     document.querySelectorAll('form[action*="/modulos/clientes/pmi_"]').forEach(form => {
+        <?php if ($projectManagement): ?>
+        const mode = document.createElement('input'); mode.type = 'hidden'; mode.name = 'gestion_proyecto'; mode.value = '1'; form.append(mode);
+        <?php endif; ?>
         if (!form.querySelector('input[name="proyecto_id"]')) {
             const input = document.createElement('input'); input.type = 'hidden'; input.name = 'proyecto_id'; input.defaultValue = String(pmiProject); form.append(input);
         }
@@ -804,9 +842,37 @@ document.addEventListener('DOMContentLoaded', () => {
     pickerSearch.addEventListener('input',filterPicker);
     selectAll.addEventListener('change',()=>pickerList.querySelectorAll('.client-pmi-pick-row:not([hidden]) input').forEach(input=>{input.checked=selectAll.checked}));
     document.querySelectorAll('[data-open-picker]').forEach(button=>button.addEventListener('click',async()=>{
-        const category=button.dataset.openPicker;showGeneralCategory(category);document.getElementById('pickerCategory').value=category;document.getElementById('generalPickerTitle').textContent='Seleccionar '+(category==='personal'?'puestos de trabajo':'documentos de Equipos');pickerSearch.value='';pickerList.textContent='Cargando…';selectAll.checked=false;
+        const category=button.dataset.openPicker;showGeneralCategory(category);document.getElementById('pickerCategory').value=category;document.getElementById('generalPickerTitle').textContent='Seleccionar '+(category==='personal'?'puestos de trabajo':'equipos');pickerSearch.value='';pickerList.textContent='Cargando…';selectAll.checked=false;
         bootstrap.Modal.getOrCreateInstance(pickerModal).show();
         try{const response=await fetch('<?= APP_URL ?>/modulos/clientes/pmi_catalogo.php?categoria='+category);if(!response.ok)throw new Error('No se pudo cargar el catálogo.');const data=await response.json();pickerList.replaceChildren();if(!data.items.length){pickerList.textContent='No hay registros disponibles.';return}data.items.forEach(item=>{const label=document.createElement('label');label.className='client-pmi-pick-row';const input=document.createElement('input');input.type='checkbox';input.className='form-check-input';input.name='source_ids[]';input.value=item.id;input.checked=selected[category].has(Number(item.id));const span=document.createElement('span');span.textContent=item.text;label.append(input,span);pickerList.append(label)})}catch(error){pickerList.textContent=error.message}
+    }));
+    const equipmentModal = document.getElementById('equipmentRequirementsModal');
+    const equipmentList = document.getElementById('equipmentRequirementsList');
+    const equipmentSearch = document.getElementById('equipmentRequirementsSearch');
+    const equipmentSave = equipmentModal.querySelector('button[type="submit"]');
+    const selectedEquipmentDocuments = <?= json_encode(array_map(static fn(array $rows): array => array_map('intval', array_column($rows, 'document_id')), $equipmentRequirements)) ?>;
+    function showEquipment(id) {
+        document.querySelectorAll('[data-equipment-group]').forEach(group => group.classList.toggle('is-active', group.dataset.equipmentGroup === id));
+        document.querySelectorAll('[data-equipment-panel]').forEach(panel => { panel.hidden = panel.dataset.equipmentPanel !== id; });
+        const url = new URL(location.href); url.searchParams.set('equipo_id', id); history.replaceState(null, '', url);
+    }
+    document.querySelectorAll('[data-equipment-tab]').forEach(button => button.addEventListener('click', () => showEquipment(button.dataset.equipmentTab)));
+    equipmentSearch.addEventListener('input', () => equipmentList.querySelectorAll('.client-pmi-pick-row').forEach(row => { row.hidden = !row.textContent.toLocaleLowerCase().includes(equipmentSearch.value.toLocaleLowerCase()); }));
+    document.querySelectorAll('[data-equipment-requirements]').forEach(button => button.addEventListener('click', async () => {
+        const id = button.dataset.equipmentRequirements; showEquipment(id);
+        document.getElementById('equipmentRequirementsId').value = id;
+        document.getElementById('equipmentRequirementsTitle').textContent = 'Documentos de ' + button.dataset.equipmentName;
+        equipmentSearch.value = ''; equipmentList.textContent = 'Cargando…'; equipmentSave.disabled = true;
+        bootstrap.Modal.getOrCreateInstance(equipmentModal).show();
+        try {
+            const response = await fetch('<?= APP_URL ?>/modulos/clientes/pmi_catalogo.php?categoria=documentos_equipos');
+            if (!response.ok) throw new Error('No se pudo cargar el catálogo de documentos.');
+            const data = await response.json(); equipmentList.replaceChildren();
+            if (!data.items.length) { equipmentList.textContent = 'No hay documentos disponibles.'; equipmentSave.disabled = false; return; }
+            const selected = new Set(selectedEquipmentDocuments[id] || []);
+            data.items.forEach(item => { const label = document.createElement('label'); label.className = 'client-pmi-pick-row'; const input = document.createElement('input'); input.type = 'checkbox'; input.className = 'form-check-input'; input.name = 'source_ids[]'; input.value = item.id; input.checked = selected.has(Number(item.id)); const name = document.createElement('span'); name.textContent = item.text; label.append(input, name); equipmentList.append(label); });
+            equipmentSave.disabled = false;
+        } catch (error) { equipmentList.textContent = error.message; }
     }));
     const positionModal = document.getElementById('positionRequirementsModal');
     const positionList = document.getElementById('positionRequirementsList');

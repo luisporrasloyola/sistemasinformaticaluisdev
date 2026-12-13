@@ -21,6 +21,10 @@ try {
     if ($clientId < 1 || !$check->fetchColumn()) { throw new DomainException('Cliente no encontrado.'); }
     $projectId = pmi_project_id($clientId, $_POST);
     $target .= '&proyecto_id=' . $projectId;
+    if (($_POST['gestion_proyecto'] ?? '') === '1') {
+        require_module_access('clientes.informacion_proyectos');
+        $target .= '&gestion_proyecto=1';
+    }
 
     if ($action === 'save_document') {
         $id = max(0, (int) ($_POST['document_id'] ?? 0));

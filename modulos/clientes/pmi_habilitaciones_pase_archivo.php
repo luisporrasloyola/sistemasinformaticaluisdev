@@ -29,7 +29,7 @@ $name = $row['habilitation_type'] === 'grupal' && trim((string) $row['group_titl
 $safeName = trim((string) preg_replace('/[^\pL\pN _-]+/u', '', (string) $name));
 $safeName = ($safeName !== '' ? $safeName : 'Personal') . ' - Pase.' . $extension;
 $mime = (new finfo(FILEINFO_MIME_TYPE))->file($path) ?: 'application/octet-stream';
-$disposition = in_array($extension, ['pdf', 'jpg', 'jpeg', 'png', 'webp'], true) ? 'inline' : 'attachment';
+$disposition = ($_GET['descargar'] ?? '') === '1' ? 'attachment' : (in_array($extension, ['pdf', 'jpg', 'jpeg', 'png', 'webp'], true) ? 'inline' : 'attachment');
 header('X-Content-Type-Options: nosniff');
 header('Content-Type: ' . $mime);
 header('Content-Disposition: ' . $disposition . '; filename="Pase.' . $extension . '"; filename*=UTF-8\'\'' . rawurlencode($safeName));

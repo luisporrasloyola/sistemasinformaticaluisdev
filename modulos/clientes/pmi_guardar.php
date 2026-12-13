@@ -17,6 +17,10 @@ try {
     if ($clientId < 1 || !$check->fetchColumn()) { throw new DomainException('Cliente no encontrado.'); }
     $projectId = pmi_project_id($clientId, $_POST);
     $target .= '&proyecto_id=' . $projectId;
+    if (($_POST['gestion_proyecto'] ?? '') === '1') {
+        require_module_access('clientes.informacion_proyectos');
+        $target .= '&gestion_proyecto=1';
+    }
     if ($action === 'save_general') {
         $category = (string) ($_POST['category'] ?? '');
         if (!in_array($category, ['personal', 'equipos'], true)) { throw new DomainException('Categoría inválida.'); }
@@ -24,7 +28,7 @@ try {
         $ids = $_POST['source_ids'] ?? [];
         if (!is_array($ids)) { throw new DomainException('Selección inválida.'); }
         $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn(int $id): bool => $id > 0)));
-        $sourceTable = $category === 'personal' ? 'positions' : 'maquinaria_documentos_catalogo';
+        $sourceTable = $category === 'personal' ? 'positions' : 'maquinarias';
         $statusColumn = $category === 'personal' ? 'status' : 'estado';
         db()->beginTransaction();
         if ($category === 'personal') {
@@ -35,18 +39,46 @@ try {
             foreach (array_diff($previousIds, $ids) as $removedId) $remove->execute([$clientId, $projectId, $removedId]);
             $insert = db()->prepare('INSERT INTO client_pmi_general_positions (client_id, project_id, position_id) VALUES (:client_id, :project_id, :source_id)');
         } else {
-            db()->prepare('DELETE FROM client_pmi_general_items WHERE client_id = :client_id AND project_id = :project_id AND category = :category')->execute(['client_id' => $clientId, 'project_id' => $projectId, 'category' => $category]);
-            $insert = db()->prepare('INSERT INTO client_pmi_general_items (client_id, project_id, category, source_id) VALUES (:client_id, :project_id, :category, :source_id)');
+            $current = db()->prepare('SELECT equipment_id FROM client_pmi_general_equipment WHERE client_id = ? AND project_id = ? FOR UPDATE');
+            $current->execute([$clientId, $projectId]);
+            $previousIds = array_map('intval', $current->fetchAll(PDO::FETCH_COLUMN));
+            $remove = db()->prepare('DELETE FROM client_pmi_general_equipment WHERE client_id = ? AND project_id = ? AND equipment_id = ?');
+            foreach (array_diff($previousIds, $ids) as $removedId) $remove->execute([$clientId, $projectId, $removedId]);
+            $insert = db()->prepare('INSERT INTO client_pmi_general_equipment (client_id, project_id, equipment_id) VALUES (:client_id, :project_id, :source_id)');
         }
         $exists = db()->prepare("SELECT 1 FROM {$sourceTable} WHERE id = :id AND {$statusColumn} = 1");
         foreach ($ids as $id) {
             $exists->execute(['id' => $id]);
             if (!$exists->fetchColumn()) { throw new DomainException('Hay elementos que ya no están disponibles. Actualice la lista.'); }
-            if ($category === 'personal' && in_array($id, $previousIds, true)) continue;
+            if (in_array($id, $previousIds, true)) continue;
             $params = ['client_id' => $clientId, 'project_id' => $projectId, 'source_id' => $id];
-            if ($category === 'equipos') $params['category'] = $category;
             $insert->execute($params);
+            if ($category === 'equipos') {
+                // Un equipo recién seleccionado hereda la configuración general anterior.
+                $copyLegacy = db()->prepare("INSERT INTO client_pmi_general_equipment_requirements (client_id,project_id,equipment_id,document_id,sort_order) SELECT gi.client_id,gi.project_id,?,gi.source_id,0 FROM client_pmi_general_items gi JOIN maquinaria_documentos_catalogo dc ON dc.id=gi.source_id WHERE gi.client_id=? AND gi.project_id=? AND gi.category='equipos'");
+                $copyLegacy->execute([$id, $clientId, $projectId]);
+            }
         }
+        db()->commit();
+    } elseif ($action === 'save_equipment_requirements') {
+        $equipmentId = (int) ($_POST['equipment_id'] ?? 0);
+        $target .= '&categoria=equipos&equipo_id=' . $equipmentId;
+        $ids = $_POST['source_ids'] ?? [];
+        if ($equipmentId < 1 || !is_array($ids)) throw new DomainException('Seleccione un equipo y documentos válidos.');
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn(int $id): bool => $id > 0)));
+        db()->beginTransaction();
+        $checkEquipment = db()->prepare('SELECT 1 FROM client_pmi_general_equipment WHERE client_id=? AND project_id=? AND equipment_id=? FOR UPDATE');
+        $checkEquipment->execute([$clientId, $projectId, $equipmentId]);
+        if (!$checkEquipment->fetchColumn()) throw new DomainException('El equipo no está seleccionado para este proyecto.');
+        $checkDocument = db()->prepare('SELECT 1 FROM maquinaria_documentos_catalogo WHERE id=? AND estado=1');
+        foreach ($ids as $id) { $checkDocument->execute([$id]); if (!$checkDocument->fetchColumn()) throw new DomainException('Hay documentos que ya no están disponibles.'); }
+        $old = db()->prepare('SELECT document_id FROM client_pmi_general_equipment_requirements WHERE client_id=? AND project_id=? AND equipment_id=? ORDER BY sort_order,document_id');
+        $old->execute([$clientId, $projectId, $equipmentId]);
+        $ordered = array_values(array_intersect(array_map('intval', $old->fetchAll(PDO::FETCH_COLUMN)), $ids));
+        foreach ($ids as $id) if (!in_array($id, $ordered, true)) $ordered[] = $id;
+        db()->prepare('DELETE FROM client_pmi_general_equipment_requirements WHERE client_id=? AND project_id=? AND equipment_id=?')->execute([$clientId, $projectId, $equipmentId]);
+        $insert = db()->prepare('INSERT INTO client_pmi_general_equipment_requirements (client_id,project_id,equipment_id,document_id,sort_order) VALUES (?,?,?,?,?)');
+        foreach ($ordered as $order => $id) $insert->execute([$clientId, $projectId, $equipmentId, $id, $order + 1]);
         db()->commit();
     } elseif ($action === 'save_position_requirements') {
         $positionId = (int) ($_POST['position_id'] ?? 0);

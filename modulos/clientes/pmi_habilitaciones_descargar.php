@@ -37,11 +37,17 @@ if ($habilitation['area'] === 'personal') {
     $stmt->execute(['subject_id' => $habilitation['subject_id'], 'position_id' => $positionId, 'client_id' => $clientId, 'project_id' => $projectId]);
 } else {
     $stmt = db()->prepare("SELECT md.id, dc.nombre AS name, md.archivo_path AS file_path
-        FROM client_pmi_general_items gi JOIN maquinaria_documentos_catalogo dc ON dc.id = gi.source_id
+        FROM (SELECT :client_id AS client_id, :project_id AS project_id, :subject_id AS subject_id) scope
+        JOIN maquinaria_documentos_catalogo dc ON 1=1
         JOIN maquinaria_documentos md ON md.id = (
-            SELECT latest.id FROM maquinaria_documentos latest WHERE latest.maquinaria_id = :subject_id AND latest.documento_id = gi.source_id
+            SELECT latest.id FROM maquinaria_documentos latest WHERE latest.maquinaria_id = scope.subject_id AND latest.documento_id = dc.id
             ORDER BY latest.fecha_registro DESC, latest.id DESC LIMIT 1
-        ) WHERE gi.client_id = :client_id AND gi.project_id = :project_id AND gi.category = 'equipos' AND md.archivo_path IS NOT NULL ORDER BY dc.nombre LIMIT 101");
+        ) WHERE md.archivo_path IS NOT NULL AND (
+            (EXISTS (SELECT 1 FROM client_pmi_general_equipment ge WHERE ge.client_id=scope.client_id AND ge.project_id=scope.project_id AND ge.equipment_id=scope.subject_id)
+             AND EXISTS (SELECT 1 FROM client_pmi_general_equipment_requirements er WHERE er.client_id=scope.client_id AND er.project_id=scope.project_id AND er.equipment_id=scope.subject_id AND er.document_id=dc.id))
+            OR (NOT EXISTS (SELECT 1 FROM client_pmi_general_equipment ge WHERE ge.client_id=scope.client_id AND ge.project_id=scope.project_id AND ge.equipment_id=scope.subject_id)
+             AND EXISTS (SELECT 1 FROM client_pmi_general_items gi WHERE gi.client_id=scope.client_id AND gi.project_id=scope.project_id AND gi.category='equipos' AND gi.source_id=dc.id))
+        ) ORDER BY dc.nombre LIMIT 101");
     $stmt->execute(['client_id' => $clientId, 'project_id' => $projectId, 'subject_id' => $habilitation['subject_id']]);
 }
 $safe = static function (string $value): string {
