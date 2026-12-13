@@ -103,6 +103,16 @@ try {
         db()->prepare('DELETE FROM client_pmi_general_position_requirements WHERE client_id = ? AND project_id = ? AND position_id = ?')->execute([$clientId, $projectId, $positionId]);
         $insert = db()->prepare('INSERT INTO client_pmi_general_position_requirements (client_id, project_id, position_id, requirement_id, sort_order) VALUES (?, ?, ?, ?, ?)');
         foreach ($orderedIds as $order => $id) $insert->execute([$clientId, $projectId, $positionId, $id, $order + 1]);
+        if (isset($_POST['custom_selection_present'])) {
+            $customIds = $_POST['custom_ids'] ?? [];
+            if (!is_array($customIds) || count($customIds) > 200) throw new DomainException('Selección de requisitos propios inválida.');
+            $customIds = array_values(array_unique(array_filter(array_map('intval', $customIds), static fn(int $id): bool => $id > 0)));
+            $checkCustom = db()->prepare('SELECT 1 FROM client_pmi_custom_requirements WHERE id=? AND client_id=? AND project_id=?');
+            foreach ($customIds as $customId) { $checkCustom->execute([$customId,$clientId,$projectId]); if (!$checkCustom->fetchColumn()) throw new DomainException('Un requisito propio no pertenece a este proyecto.'); }
+            db()->prepare('UPDATE client_pmi_custom_requirement_positions rp JOIN client_pmi_custom_requirements r ON r.id=rp.requirement_id SET rp.active=0 WHERE r.client_id=? AND r.project_id=? AND rp.position_id=?')->execute([$clientId,$projectId,$positionId]);
+            $activate = db()->prepare('INSERT INTO client_pmi_custom_requirement_positions (requirement_id,position_id,active) VALUES (?,?,1) ON DUPLICATE KEY UPDATE active=1');
+            foreach ($customIds as $customId) $activate->execute([$customId,$positionId]);
+        }
         db()->commit();
     } elseif ($action === 'save_base') {
         $id = max(0, (int) ($_POST['document_id'] ?? 0));

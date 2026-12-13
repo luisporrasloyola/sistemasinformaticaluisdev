@@ -14,7 +14,10 @@ $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static 
 $formatIds = $_GET['format_ids'] ?? [];
 if (!is_array($formatIds)) { $formatIds = []; }
 $formatIds = array_values(array_unique(array_filter(array_map('intval', $formatIds), static fn(int $id): bool => $id > 0)));
-if ($clientId < 1 || $habilitationId < 1 || !in_array($mode, ['all', 'selected'], true) || count($ids) + count($formatIds) > 100 || ($mode === 'selected' && !$ids && !$formatIds)) {
+$customIds = $_GET['custom_ids'] ?? [];
+if (!is_array($customIds)) $customIds = [];
+$customIds = array_values(array_unique(array_filter(array_map('intval', $customIds), static fn(int $id): bool => $id > 0)));
+if ($clientId < 1 || $habilitationId < 1 || !in_array($mode, ['all', 'selected'], true) || count($ids) + count($formatIds) + count($customIds) > 100 || ($mode === 'selected' && !$ids && !$formatIds && !$customIds)) {
     http_response_code(400); exit('Solicitud inválida.');
 }
 try { $projectId = pmi_project_id($clientId, $_GET); }
@@ -65,6 +68,17 @@ foreach ($stmt->fetchAll() as $row) {
         ? $safe($habilitation['subject_name'] ?? 'Equipo')
         : $safe($habilitation['subject_name'] ?? 'Personal') . ' - ' . $safe($positionName);
     $files[] = ['id' => (int) $row['id'], 'path' => $path, 'name' => $prefix . ' - ' . $safe($row['name']) . '.' . strtolower(pathinfo($path, PATHINFO_EXTENSION))];
+}
+if ($habilitation['area'] === 'personal' && $positionId > 0) {
+    $custom = db()->prepare('SELECT cr.id,r.name,cr.file_path FROM client_pmi_custom_requirement_records cr JOIN client_pmi_custom_requirements r ON r.id=cr.requirement_id AND r.client_id=? AND r.project_id=? JOIN client_pmi_custom_requirement_positions rp ON rp.requirement_id=r.id AND rp.position_id=cr.position_id AND rp.active=1 WHERE cr.habilitation_id=? AND cr.position_id=? AND cr.file_path IS NOT NULL LIMIT 101');
+    $custom->execute([$clientId,$projectId,$habilitationId,$positionId]);
+    foreach ($custom as $row) {
+        if ($mode === 'selected' && !in_array((int)$row['id'], $customIds, true)) continue;
+        if (!preg_match('~^archivos/[A-Za-z0-9_/-]+\.(pdf|jpe?g|png|webp)$~i', (string)$row['file_path'])) continue;
+        $path=realpath(dirname(__DIR__,2) . DIRECTORY_SEPARATOR . $row['file_path']);
+        if (!$path || !$root || !str_starts_with($path,$root . DIRECTORY_SEPARATOR) || !is_file($path)) continue;
+        $files[]=['id'=>(int)$row['id'], 'path'=>$path, 'name'=>$safe($habilitation['subject_name'] ?? 'Personal') . ' - ' . $safe($positionName) . ' - ' . $safe($row['name']) . '.' . strtolower(pathinfo($path,PATHINFO_EXTENSION))];
+    }
 }
 if ($habilitation['area'] === 'personal') {
     $formatStmt = db()->prepare("SELECT f.id, fc.name, f.file_path FROM client_pmi_habilitation_formats f

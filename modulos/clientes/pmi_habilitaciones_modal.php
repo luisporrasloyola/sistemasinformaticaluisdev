@@ -16,6 +16,8 @@
         <div class="mt-3"><label class="form-label" for="personalFormatFile">Archivo (PDF, imagen, Word o Excel)</label><input class="form-control" type="file" name="file" id="personalFormatFile" accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx"><small class="text-muted" id="personalFormatFileHelp">Formatos permitidos: PDF, JPG, PNG, WEBP, DOC, DOCX, XLS y XLSX. Máximo 10 MB.</small></div>
     </div><div class="modal-footer"><button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-primary" type="submit"><i class="fa-solid fa-floppy-disk me-1"></i>Guardar formato</button></div>
 </form></div></div>
+<div class="modal fade" id="customRecordModal" tabindex="-1" aria-labelledby="customRecordTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><form class="modal-content" id="customRecordForm" method="post" action="<?= e(APP_URL . '/modulos/clientes/pmi_requisito_propio_guardar.php') ?>" enctype="multipart/form-data"><div class="modal-header"><h2 class="modal-title h5" id="customRecordTitle">Requisito propio</h2><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Cerrar"></button></div><div class="modal-body"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="save"><input type="hidden" name="client_id" value="<?= (int)$clientId ?>"><input type="hidden" name="habilitation_id" id="customRecordHabilitation"><input type="hidden" name="position_id" id="customRecordPosition"><input type="hidden" name="requirement_id" id="customRecordRequirement"><label class="form-label" for="customRecordRegistration">F. Registro</label><input class="form-control mb-2" type="date" name="registration_date" id="customRecordRegistration" required><label class="form-label" for="customRecordStart">F. Inicio</label><input class="form-control mb-2" type="date" name="start_date" id="customRecordStart"><label class="form-label" for="customRecordEnd">F. Fin</label><input class="form-control mb-2" type="date" name="end_date" id="customRecordEnd"><label class="form-label" for="customRecordFile">Archivo</label><input class="form-control" type="file" name="file" id="customRecordFile" accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx"><small class="text-muted">Si no selecciona un archivo nuevo, se conserva el actual.</small></div><div class="modal-footer"><button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-primary" type="submit">Guardar</button></div></form></div></div>
+<div class="modal fade" id="habilitationPassModal" tabindex="-1" aria-labelledby="habilitationPassTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><form class="modal-content" id="habilitationPassForm" method="post" enctype="multipart/form-data" action="<?= e(APP_URL . '/modulos/clientes/pmi_habilitaciones_pase_guardar.php') ?>"><div class="modal-header"><h2 class="modal-title h5" id="habilitationPassTitle">Datos del pase</h2><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Cerrar"></button></div><div class="modal-body"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="client_id" value="<?= (int)$clientId ?>"><input type="hidden" name="proyecto_id" value="<?= (int)$projectId ?>"><input type="hidden" name="habilitation_id" id="habilitationPassId"><input type="hidden" name="habilitacion_area" value="<?= e($habilitationArea) ?>"><input type="hidden" name="habilitacion_buscar" value="<?= e($habilitationSearch) ?>"><input type="hidden" name="habilitacion_pagina" value="<?= (int)$habilitationPage ?>"><div class="row g-3"><div class="col-md-4"><label class="form-label" for="passRegistration">F. Registro</label><input class="form-control" type="date" name="pass_registration_date" id="passRegistration" required></div><div class="col-md-4"><label class="form-label" for="passStart">F. Inicio</label><input class="form-control" type="date" name="pass_start_date" id="passStart"></div><div class="col-md-4"><label class="form-label" for="passEnd">F. Fin</label><input class="form-control" type="date" name="pass_end_date" id="passEnd"></div></div><label class="form-label mt-3" for="passFile">Archivo del pase</label><input class="form-control" type="file" name="pass_file" id="passFile" accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp"><small class="text-muted" id="passFileHelp"></small></div><div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button type="submit" class="btn btn-primary">Guardar pase</button></div></form></div></div>
 <div class="modal fade" id="habilitationPreview" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-xl modal-dialog-centered"><div class="modal-content"><div class="modal-header"><h2 class="modal-title h5" id="habilitationPreviewTitle">Vista previa</h2><button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Cerrar"></button></div><div class="modal-body client-pmi-preview-body" id="habilitationPreviewBody"></div></div></div></div>
 <script>
 document.addEventListener('DOMContentLoaded', () => {
@@ -39,15 +41,21 @@ document.addEventListener('DOMContentLoaded', () => {
         button.querySelector('i').classList.toggle('fa-chevron-up', expanded);
         button.querySelector('i').classList.toggle('fa-chevron-down', !expanded);
     }));
+    const passRecords = <?= json_encode(array_column(array_map(static fn(array $h): array => ['id'=>(int)$h['id'], 'registration'=>$h['pass_registration_date'] ?? '', 'start'=>$h['pass_start_date'] ?? '', 'end'=>$h['pass_end_date'] ?? '', 'has_file'=>!empty($h['pass_file_path'])], $habilitations), null, 'id'), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     document.querySelectorAll('.habilitation-pass-form').forEach(passForm => {
-        const file = passForm.querySelector('.habilitation-pass-file');
         const button = passForm.querySelector('.habilitation-pass-select');
-        button.addEventListener('click', () => file.click());
-        file.addEventListener('change', () => {
-            if (!file.files.length) return;
-            button.disabled = true;
-            button.textContent = 'Guardando pase…';
-            passForm.submit();
+        button.addEventListener('click', () => {
+            const id = passForm.querySelector('[name="habilitation_id"]').value;
+            const record = passRecords[id] || {};
+            document.getElementById('habilitationPassForm').reset();
+            document.getElementById('habilitationPassId').value = id;
+            const today = new Date();
+            document.getElementById('passRegistration').value = record.registration || (record.has_file ? '' : [today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-'));
+            document.getElementById('passStart').value = record.start || '';
+            document.getElementById('passEnd').value = record.end || '';
+            document.getElementById('passFile').required = !record.has_file;
+            document.getElementById('passFileHelp').textContent = record.has_file ? 'El pase actual se conservará si no adjunta otro archivo.' : 'Seleccione el archivo del pase.';
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('habilitationPassModal')).show();
         });
     });
     function updateHabilitationDownloads(card) {
@@ -90,7 +98,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const position = card.querySelector('.habilitation-position-tab[aria-pressed="true"]')?.dataset.positionId || '0';
             const params = new URLSearchParams({cliente_id:toolbar.dataset.clientId, proyecto_id:<?= (int) $projectId ?>, habilitacion_id:toolbar.dataset.habilitationId, puesto_id:position, modo:selectedMode ? 'selected' : 'all'});
             if (selectedMode) {
-                card.querySelectorAll('.habilitation-position-row:not([hidden]) .habilitation-file-check:checked').forEach(check => params.append('ids[]', check.value));
+                card.querySelectorAll('.habilitation-position-row:not([hidden]) .habilitation-file-check:checked').forEach(check => params.append(check.dataset.custom === '1' ? 'custom_ids[]' : 'ids[]', check.value));
                 card.querySelectorAll('.habilitation-format-check:checked').forEach(check => params.append('format_ids[]', check.value));
             }
             window.location.href = <?= json_encode(APP_URL) ?> + '/modulos/clientes/pmi_habilitaciones_descargar.php?' + params.toString();
@@ -375,6 +383,16 @@ document.addEventListener('DOMContentLoaded', () => {
         const group = form.querySelector('input[name="action"]')?.value === 'delete_group';
         const answer = await Swal.fire({title:group ? '¿Eliminar habilitación grupal completa?' : '¿Eliminar habilitación?', text:group ? 'Se quitarán la habilitación y todos sus integrantes. Los requisitos originales se conservarán.' : 'Los requisitos y sus archivos se conservarán en sus registros originales.', icon:'warning', showCancelButton:true, confirmButtonText:group ? 'Eliminar todo el grupo' : 'Eliminar habilitación', cancelButtonText:'Cancelar'});
         if (answer.isConfirmed) HTMLFormElement.prototype.submit.call(form);
+    }));
+    document.querySelectorAll('.edit-custom-requirement').forEach(button => button.addEventListener('click', () => {
+        const record = JSON.parse(button.dataset.record); document.getElementById('customRecordForm').reset();
+        document.getElementById('customRecordHabilitation').value = record.habilitation_id;
+        document.getElementById('customRecordPosition').value = record.position_id;
+        document.getElementById('customRecordRequirement').value = record.requirement_id;
+        const now = new Date(); document.getElementById('customRecordRegistration').value = record.registration_date || [now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
+        document.getElementById('customRecordStart').value = record.start_date; document.getElementById('customRecordEnd').value = record.end_date;
+        document.getElementById('customRecordTitle').textContent = 'Requisito: ' + record.name;
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('customRecordModal')).show();
     }));
     document.querySelectorAll('.edit-personal-format').forEach(button => button.addEventListener('click', () => {
         const record = JSON.parse(button.dataset.record);

@@ -14,7 +14,7 @@ if ($clientId) {
         LEFT JOIN workers w ON h.area = 'personal' AND w.id = h.subject_id
         LEFT JOIN maquinarias m ON h.area = 'equipo' AND m.id = h.subject_id
         LEFT JOIN users u ON u.id = h.registered_by_user_id
-        WHERE h.client_id = :client_id AND h.project_id = :project_id AND h.area = :area";
+        WHERE h.client_id = :client_id AND h.project_id = :project_id AND h.area = :area AND h.is_hidden=0";
     $habilitationParams = ['client_id' => $clientId, 'project_id' => $projectId, 'area' => $habilitationArea];
     $stmt = db()->prepare("SELECT h.*, COALESCE(w.full_name, m.equipo, 'Registro eliminado') AS subject_name,
         COALESCE(w.document_number, m.serie_placa, '') AS subject_detail, COALESCE(u.name, '-') AS registered_by
@@ -73,6 +73,11 @@ if ($clientId) {
         )
         LEFT JOIN users u ON u.id = wr.registered_by_user_id
         WHERE pr.client_id = :client_id AND pr.project_id = :project_id AND pr.position_id = :position_id ORDER BY rc.name");
+    $customDocs = db()->prepare("SELECT cr.id, rp.position_id, r.name, r.id AS catalog_id, cr.registration_date, cr.start_date, cr.end_date, cr.file_path, COALESCE(u.name,'-') AS registered_by, 1 AS is_custom
+        FROM client_pmi_custom_requirements r JOIN client_pmi_custom_requirement_positions rp ON rp.requirement_id=r.id
+        LEFT JOIN client_pmi_custom_requirement_records cr ON cr.requirement_id=r.id AND cr.position_id=rp.position_id AND cr.habilitation_id=:habilitation_id
+        LEFT JOIN users u ON u.id=cr.registered_by_user_id
+        WHERE r.client_id=:client_id AND r.project_id=:project_id AND rp.position_id=:position_id AND rp.active=1 ORDER BY CASE WHEN rp.sort_order=0 THEN 2147483647 ELSE rp.sort_order END,r.name,r.id");
     $machineDocs = db()->prepare("SELECT md.id, dc.nombre AS name, dc.id AS catalog_id,
         md.fecha_registro AS registration_date, md.fecha_inicio AS start_date, md.fecha_fin AS end_date,
         md.archivo_path AS file_path, COALESCE(u.name, '-') AS registered_by
@@ -97,6 +102,8 @@ if ($clientId) {
             foreach ($habilitation['positions'] as $position) {
                 $workerDocs->execute(['client_id' => $clientId, 'project_id' => $projectId, 'subject_id' => $habilitation['subject_id'], 'position_id' => $position['id']]);
                 $habilitation['documents_by_position'][(int) $position['id']] = $workerDocs->fetchAll();
+                $customDocs->execute(['client_id'=>$clientId, 'project_id'=>$projectId, 'habilitation_id'=>$habilitation['id'], 'position_id'=>$position['id']]);
+                $habilitation['documents_by_position'][(int) $position['id']] = array_merge($habilitation['documents_by_position'][(int) $position['id']], $customDocs->fetchAll());
             }
             $habilitation['progress_by_position'] = [];
             foreach ($habilitation['documents_by_position'] as $positionId => $documents) {

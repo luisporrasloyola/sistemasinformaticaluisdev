@@ -17,6 +17,8 @@ $clientProjects = [];
 $projectId = 0;
 $general = ['personal' => [], 'equipos' => []];
 $positionRequirements = [];
+$customPositionRequirements = [];
+$customRequirementCatalog = [];
 $equipmentRequirements = [];
 $activeEquipmentId = 0;
 $legacyEquipmentDocuments = [];
@@ -50,6 +52,11 @@ if ($clientId) {
     $stmt = db()->prepare('SELECT pr.position_id, pr.requirement_id, rc.name FROM client_pmi_general_position_requirements pr JOIN requirements_catalog rc ON rc.id = pr.requirement_id WHERE pr.client_id = :id AND pr.project_id = :project_id ORDER BY pr.position_id, CASE WHEN pr.sort_order = 0 THEN 2147483647 ELSE pr.sort_order END, rc.name, rc.id');
     $stmt->execute(['id' => $clientId, 'project_id' => $projectId]);
     foreach ($stmt as $row) $positionRequirements[(int) $row['position_id']][] = $row;
+    $stmt = db()->prepare('SELECT id,name FROM client_pmi_custom_requirements WHERE client_id=? AND project_id=? ORDER BY name,id');
+    $stmt->execute([$clientId,$projectId]); $customRequirementCatalog = $stmt->fetchAll();
+    $stmt = db()->prepare('SELECT rp.position_id,r.id,r.name FROM client_pmi_custom_requirements r JOIN client_pmi_custom_requirement_positions rp ON rp.requirement_id=r.id WHERE r.client_id=? AND r.project_id=? AND rp.active=1 ORDER BY CASE WHEN rp.sort_order=0 THEN 2147483647 ELSE rp.sort_order END,r.name,r.id');
+    $stmt->execute([$clientId,$projectId]);
+    foreach ($stmt as $row) $customPositionRequirements[(int) $row['position_id']][] = $row;
     $stmt = db()->prepare("SELECT gi.category, gi.source_id, dc.nombre AS equipment_document_name
         FROM client_pmi_general_items gi
         JOIN maquinaria_documentos_catalogo dc ON dc.id = gi.source_id
@@ -222,6 +229,11 @@ require __DIR__ . '/../../includes/header.php';
 .habilitation-group-member:last-child{border-bottom:0!important}
 .habilitation-group-member .habilitation-card-header{background:#fff}
 .habilitation-group-member .habilitation-card-header .badge{display:none}
+.habilitation-card.habilitation-expired{--habilitation-bg:#e5e7eb;--habilitation-header:#9ca3af;--habilitation-border:#6b7280;border-color:#6b7280!important}
+.habilitation-card.habilitation-expired .habilitation-card-header{background:#9ca3af;color:#111827}
+.habilitation-group-card.habilitation-group-expired{border-color:#6b7280!important}
+.habilitation-group-card.habilitation-group-expired .habilitation-group-header{background:#9ca3af;color:#111827}
+.habilitation-group-card.habilitation-group-expired .habilitation-group-names{color:#1f2937}
 .habilitation-records[hidden]{display:none!important}
 .habilitation-toggle{min-width:30px}
 .habilitation-toggle[aria-expanded="true"]{background:#e6f0ff;color:#1755a8}
@@ -539,7 +551,9 @@ require __DIR__ . '/../../includes/header.php';
                                 <?php endforeach; ?>
                                 </div>
                                 <?php foreach ($general['personal'] as $item): ?><div class="client-pmi-position-panel" data-position-panel="<?= (int) $item['source_id'] ?>" <?= $activePositionId === (int) $item['source_id'] ? '' : 'hidden' ?>>
-                                    <?php if (!empty($positionRequirements[(int) $item['source_id']])): ?><div class="client-pmi-position-requirements" data-sort-position-id="<?= (int) $item['source_id'] ?>"><?php foreach ($positionRequirements[(int) $item['source_id']] as $requirement): ?><span class="badge rounded-pill bg-light text-dark border client-pmi-draggable-requirement" draggable="true" data-requirement-id="<?= (int) $requirement['requirement_id'] ?>" title="Arrastrar para ordenar"><?= e($requirement['name']) ?></span><?php endforeach; ?></div><?php else: ?><p class="small text-muted mb-0">Aún no hay requisitos seleccionados para este puesto.</p><?php endif; ?>
+                                    <?php if (!empty($positionRequirements[(int) $item['source_id']])): ?><div class="client-pmi-position-requirements" data-sort-position-id="<?= (int) $item['source_id'] ?>"><?php foreach ($positionRequirements[(int) $item['source_id']] as $requirement): ?><span class="badge rounded-pill bg-light text-dark border client-pmi-draggable-requirement" draggable="true" data-requirement-id="<?= (int) $requirement['requirement_id'] ?>" title="Arrastrar para ordenar"><?= e($requirement['name']) ?></span><?php endforeach; ?></div><?php elseif (empty($customPositionRequirements[(int) $item['source_id']])): ?><p class="small text-muted mb-0">Aún no hay requisitos seleccionados para este puesto.</p><?php endif; ?>
+                                    <?php if (!empty($customPositionRequirements[(int) $item['source_id']])): ?><div class="client-pmi-position-requirements mt-2" data-sort-custom-position-id="<?= (int) $item['source_id'] ?>"><?php foreach ($customPositionRequirements[(int) $item['source_id']] as $requirement): ?><span class="badge rounded-pill bg-light text-dark border client-pmi-draggable-requirement" draggable="true" data-requirement-id="<?= (int) $requirement['id'] ?>" title="Arrastrar para ordenar"><?= e($requirement['name']) ?></span><?php endforeach; ?></div><?php endif; ?>
+                                    <?php if ($projectManagement): ?><button type="button" class="btn btn-sm btn-outline-primary mt-2 js-custom-requirement" data-position="<?= (int) $item['source_id'] ?>"><i class="fa-solid fa-plus me-1"></i>Agregar requisito propio</button><?php endif; ?>
                                 </div><?php endforeach; ?>
                             <?php else: ?>
                                 <div class="client-pmi-position-list"><?php foreach ($general['equipos'] as $item): ?><div class="client-pmi-position-group <?= $activeEquipmentId === (int) $item['source_id'] ? 'is-active' : '' ?>" data-equipment-group="<?= (int) $item['source_id'] ?>"><button class="client-pmi-position-tab" type="button" data-equipment-tab="<?= (int) $item['source_id'] ?>"><?= e($item['equipo'] . ' · ' . $item['serie_placa']) ?></button><button class="client-pmi-position-add" type="button" data-equipment-requirements="<?= (int) $item['source_id'] ?>" data-equipment-name="<?= e($item['equipo'] . ' · ' . $item['serie_placa']) ?>" title="Seleccionar documentos"><i class="fa-solid fa-plus" aria-hidden="true"></i></button></div><?php endforeach; ?></div>
@@ -590,8 +604,9 @@ require __DIR__ . '/../../includes/header.php';
     </div>
 </div>
 <?php if ($activeTab === 'requisitos'): ?>
+<?php if ($projectManagement): ?><div class="modal fade" id="customRequirementModal" tabindex="-1" aria-labelledby="customRequirementTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-scrollable"><form class="modal-content" method="post" action="<?= e(APP_URL . '/modulos/clientes/pmi_requisito_propio_guardar.php') ?>"><div class="modal-header"><h2 class="modal-title h5" id="customRequirementTitle">Agregar requisito propio</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div><div class="modal-body"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="create"><input type="hidden" name="client_id" value="<?= (int) $clientId ?>"><label class="form-label" for="customRequirementName">Nombre del requisito</label><input class="form-control mb-3" id="customRequirementName" name="name" maxlength="180" required><div class="fw-semibold mb-2">Puestos a los que aplica</div><?php foreach ($general['personal'] as $item): ?><label class="form-check mb-2"><input class="form-check-input js-custom-position" type="checkbox" name="position_ids[]" value="<?= (int) $item['source_id'] ?>"><span class="form-check-label"><?= e($item['personal_name']) ?></span></label><?php endforeach; ?><p class="small text-muted mt-2">Este requisito pertenece al cliente y proyecto seleccionados.</p></div><div class="modal-footer"><button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-primary" type="submit">Guardar</button></div></form></div></div><?php endif; ?>
 <div class="modal fade" id="generalPickerModal" tabindex="-1" aria-hidden="true"><div class="modal-dialog modal-dialog-scrollable"><form class="modal-content" method="post" action="<?= APP_URL ?>/modulos/clientes/pmi_guardar.php"><div class="modal-header"><h2 class="modal-title h5" id="generalPickerTitle">Seleccionar requisitos</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div><div class="modal-body"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="save_general"><input type="hidden" name="client_id" value="<?= $clientId ?>"><input type="hidden" name="category" id="pickerCategory"><input class="form-control mb-3" id="pickerSearch" placeholder="Buscar en la lista" aria-label="Buscar requisito"><label class="form-check mb-2"><input class="form-check-input" type="checkbox" id="pickerSelectAll"><span class="form-check-label">Seleccionar todos los visibles</span></label><div class="client-pmi-pick-list" id="pickerList"></div></div><div class="modal-footer"><button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-primary" type="submit">Guardar selección</button></div></form></div></div>
-<div class="modal fade" id="positionRequirementsModal" tabindex="-1" aria-labelledby="positionRequirementsTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-scrollable"><form class="modal-content" method="post" action="<?= e(APP_URL . '/modulos/clientes/pmi_guardar.php') ?>"><div class="modal-header"><h2 class="modal-title h5" id="positionRequirementsTitle">Seleccionar requisitos</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div><div class="modal-body"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="save_position_requirements"><input type="hidden" name="client_id" value="<?= (int) $clientId ?>"><input type="hidden" name="position_id" id="positionRequirementsId"><input class="form-control mb-3" id="positionRequirementsSearch" type="search" placeholder="Buscar requisito" aria-label="Buscar requisito"><div class="client-pmi-pick-list" id="positionRequirementsList"></div></div><div class="modal-footer"><button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-primary" type="submit">Guardar selección</button></div></form></div></div>
+<div class="modal fade" id="positionRequirementsModal" tabindex="-1" aria-labelledby="positionRequirementsTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-scrollable"><form class="modal-content" method="post" action="<?= e(APP_URL . '/modulos/clientes/pmi_guardar.php') ?>"><div class="modal-header"><h2 class="modal-title h5" id="positionRequirementsTitle">Seleccionar requisitos</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div><div class="modal-body"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="save_position_requirements"><input type="hidden" name="client_id" value="<?= (int) $clientId ?>"><input type="hidden" name="position_id" id="positionRequirementsId"><input type="hidden" name="custom_selection_present" value="1"><div class="d-flex gap-2 mb-3" role="group" aria-label="Tipo de requisito"><button type="button" class="btn btn-sm btn-primary" id="positionGeneralTab" aria-pressed="true">Requisitos</button><button type="button" class="btn btn-sm btn-outline-primary" id="positionCustomTab" aria-pressed="false">Requisitos propios</button></div><input class="form-control mb-3" id="positionRequirementsSearch" type="search" placeholder="Buscar requisito" aria-label="Buscar requisito"><div class="client-pmi-pick-list" id="positionRequirementsList"></div><div class="client-pmi-pick-list" id="positionCustomList" hidden></div></div><div class="modal-footer"><button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-primary" type="submit">Guardar selección</button></div></form></div></div>
 <div class="modal fade" id="equipmentRequirementsModal" tabindex="-1" aria-labelledby="equipmentRequirementsTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-scrollable"><form class="modal-content" method="post" action="<?= e(APP_URL . '/modulos/clientes/pmi_guardar.php') ?>"><div class="modal-header"><h2 class="modal-title h5" id="equipmentRequirementsTitle">Documentos del equipo</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div><div class="modal-body"><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="save_equipment_requirements"><input type="hidden" name="client_id" value="<?= (int) $clientId ?>"><input type="hidden" name="equipment_id" id="equipmentRequirementsId"><input class="form-control mb-3" id="equipmentRequirementsSearch" type="search" placeholder="Buscar documento"><div class="client-pmi-pick-list" id="equipmentRequirementsList"></div></div><div class="modal-footer"><button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-primary" type="submit">Guardar selección</button></div></form></div></div>
 <?php require __DIR__ . '/pmi_base_modal.php'; ?>
 <?php elseif ($activeTab === 'personal'): require __DIR__ . '/pmi_habilitaciones_modal.php'; ?>
@@ -637,10 +652,15 @@ require __DIR__ . '/../../includes/header.php';
 <script>
 document.addEventListener('DOMContentLoaded', () => {
     const pmiProject = <?= (int) $projectId ?>;
+    document.querySelectorAll('.js-custom-requirement').forEach(button => button.addEventListener('click', () => {
+        document.querySelectorAll('.js-custom-position').forEach(input => { input.checked = input.value === button.dataset.position; });
+        document.getElementById('customRequirementName').value = '';
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('customRequirementModal')).show();
+    }));
     <?php if (!$projectManagement && $activeTab !== 'personal'): ?>
     document.querySelectorAll('.client-pmi-draggable-requirement').forEach(item => { item.draggable = false; });
     <?php endif; ?>
-    document.querySelectorAll('[data-sort-position-id], [data-sort-equipment-id]').forEach(list => {
+    document.querySelectorAll('[data-sort-position-id], [data-sort-equipment-id], [data-sort-custom-position-id]').forEach(list => {
         let dragging = null;
         let originalOrder = [];
         let savingOrder = false;
@@ -681,10 +701,11 @@ document.addEventListener('DOMContentLoaded', () => {
             body.set('client_id', <?= json_encode((string) $clientId) ?>);
             body.set('proyecto_id', String(pmiProject));
             const equipmentId = list.dataset.sortEquipmentId;
-            body.set(equipmentId ? 'equipment_id' : 'position_id', equipmentId || list.dataset.sortPositionId);
+            const customPositionId = list.dataset.sortCustomPositionId;
+            body.set(equipmentId ? 'equipment_id' : 'position_id', equipmentId || customPositionId || list.dataset.sortPositionId);
             ids.forEach(id => body.append('requirement_ids[]', id));
             try {
-                const response = await fetch(equipmentId ? <?= json_encode(APP_URL . '/modulos/clientes/pmi_orden_documentos_equipo.php') ?> : <?= json_encode(APP_URL . '/modulos/clientes/pmi_orden_requisitos.php') ?>, { method: 'POST', body });
+                const response = await fetch(equipmentId ? <?= json_encode(APP_URL . '/modulos/clientes/pmi_orden_documentos_equipo.php') ?> : customPositionId ? <?= json_encode(APP_URL . '/modulos/clientes/pmi_orden_requisitos_propios.php') ?> : <?= json_encode(APP_URL . '/modulos/clientes/pmi_orden_requisitos.php') ?>, { method: 'POST', body });
                 const result = await response.json();
                 if (!response.ok || !result.ok) throw new Error(result.message || 'No se pudo guardar el orden.');
             } catch (error) {
@@ -879,6 +900,18 @@ document.addEventListener('DOMContentLoaded', () => {
     const positionSearch = document.getElementById('positionRequirementsSearch');
     const positionSave = positionModal.querySelector('button[type="submit"]');
     const selectedPositionRequirements = <?= json_encode(array_map(static fn(array $rows): array => array_map('intval', array_column($rows, 'requirement_id')), $positionRequirements)) ?>;
+    const customRequirementCatalog = <?= json_encode($customRequirementCatalog, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+    const selectedCustomRequirements = <?= json_encode(array_map(static fn(array $rows): array => array_map('intval', array_column($rows, 'id')), $customPositionRequirements)) ?>;
+    const customList = document.getElementById('positionCustomList');
+    const generalTab = document.getElementById('positionGeneralTab');
+    const customTab = document.getElementById('positionCustomTab');
+    function showRequirementTab(custom) {
+        positionList.hidden = custom; customList.hidden = !custom;
+        for (const [tab, active] of [[generalTab,!custom],[customTab,custom]]) { tab.classList.toggle('btn-primary', active); tab.classList.toggle('btn-outline-primary', !active); tab.setAttribute('aria-pressed', String(active)); }
+        positionSearch.dispatchEvent(new Event('input'));
+    }
+    generalTab.addEventListener('click', () => showRequirementTab(false));
+    customTab.addEventListener('click', () => showRequirementTab(true));
     function showPosition(positionId) {
         document.querySelectorAll('[data-position-group]').forEach(group => group.classList.toggle('is-active', group.dataset.positionGroup === positionId));
         document.querySelectorAll('[data-position-tab]').forEach(tab => tab.setAttribute('aria-pressed', tab.dataset.positionTab === positionId ? 'true' : 'false'));
@@ -890,7 +923,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('[data-position-tab]').forEach(button => button.addEventListener('click', () => showPosition(button.dataset.positionTab)));
     positionSearch.addEventListener('input', () => {
         const term = positionSearch.value.toLocaleLowerCase();
-        positionList.querySelectorAll('.client-pmi-pick-row').forEach(row => { row.hidden = !row.textContent.toLocaleLowerCase().includes(term); });
+        positionModal.querySelectorAll('.client-pmi-pick-row').forEach(row => { row.hidden = !row.textContent.toLocaleLowerCase().includes(term); });
     });
     document.querySelectorAll('[data-position-requirements]').forEach(button => button.addEventListener('click', async () => {
         const positionId = button.dataset.positionRequirements;
@@ -898,6 +931,11 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('positionRequirementsId').value = positionId;
         document.getElementById('positionRequirementsTitle').textContent = 'Requisitos de ' + button.dataset.positionName;
         positionSearch.value = '';
+        customList.replaceChildren();
+        const selectedCustom = new Set(selectedCustomRequirements[positionId] || []);
+        customRequirementCatalog.forEach(item => { const label=document.createElement('label'); label.className='client-pmi-pick-row'; const input=document.createElement('input'); input.type='checkbox'; input.className='form-check-input'; input.name='custom_ids[]'; input.value=item.id; input.checked=selectedCustom.has(Number(item.id)); const name=document.createElement('span'); name.textContent=item.name; label.append(input,name); customList.append(label); });
+        if (!customRequirementCatalog.length) customList.textContent = 'No hay requisitos propios para este proyecto.';
+        showRequirementTab(false);
         positionList.textContent = 'Cargando…';
         positionSave.disabled = true;
         bootstrap.Modal.getOrCreateInstance(positionModal).show();

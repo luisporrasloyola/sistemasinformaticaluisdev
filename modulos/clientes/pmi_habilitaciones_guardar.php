@@ -23,10 +23,10 @@ try {
         $title = $lead->fetchColumn();
         if ($title === false || trim((string) $title) === '') { throw new DomainException('Habilitación grupal no encontrada.'); }
         $scope = [$clientId, $projectId, $title];
-        $files = db()->prepare("SELECT pass_file_path FROM client_pmi_habilitations WHERE client_id = ? AND project_id = ? AND area = 'personal' AND habilitation_type = 'grupal' AND group_title = ? AND pass_file_path IS NOT NULL FOR UPDATE");
+        $files = db()->prepare("SELECT pass_file_path FROM client_pmi_habilitations WHERE client_id = ? AND project_id = ? AND area = 'personal' AND habilitation_type = 'grupal' AND is_hidden = 0 AND group_title = ? AND pass_file_path IS NOT NULL FOR UPDATE");
         $files->execute($scope);
         $passFiles = array_unique($files->fetchAll(PDO::FETCH_COLUMN));
-        $delete = db()->prepare("DELETE FROM client_pmi_habilitations WHERE client_id = ? AND project_id = ? AND area = 'personal' AND habilitation_type = 'grupal' AND group_title = ?");
+        $delete = db()->prepare("DELETE FROM client_pmi_habilitations WHERE client_id = ? AND project_id = ? AND area = 'personal' AND habilitation_type = 'grupal' AND is_hidden = 0 AND group_title = ?");
         $delete->execute($scope);
         db()->commit();
         $stillUsed = db()->prepare('SELECT 1 FROM client_pmi_habilitations WHERE pass_file_path = ? LIMIT 1');
@@ -112,7 +112,7 @@ try {
             if ($existingEquipment->fetchColumn()) throw new DomainException('Ya existe una habilitación para este equipo.');
         }
         if ($isGroup && !$id) {
-            $titleCheck = db()->prepare("SELECT 1 FROM client_pmi_habilitations WHERE client_id = ? AND project_id = ? AND area = 'personal' AND habilitation_type = 'grupal' AND group_title = ? LIMIT 1");
+            $titleCheck = db()->prepare("SELECT 1 FROM client_pmi_habilitations WHERE client_id = ? AND project_id = ? AND area = 'personal' AND habilitation_type = 'grupal' AND is_hidden = 0 AND group_title = ? LIMIT 1");
             $titleCheck->execute([$clientId, $projectId, $groupTitle]);
             if ($titleCheck->fetchColumn()) throw new DomainException('Ya existe una habilitación grupal con ese título. Use un título distinto para la renovación.');
             $insert = db()->prepare('INSERT INTO client_pmi_habilitations (client_id, project_id, area, subject_id, habilitation_type, group_title, has_pass, has_validity, registration_date, start_date, end_date, registered_by_user_id) VALUES (:client_id, :project_id, :area, :subject_id, :habilitation_type, :group_title, :has_pass, :has_validity, :registration_date, :start_date, :end_date, :user_id)');
@@ -133,7 +133,7 @@ try {
             $lead->execute([$id, $clientId, $projectId]);
             $oldTitle = $lead->fetchColumn();
             if ($oldTitle === false || trim((string) $oldTitle) === '') { throw new DomainException('Habilitación grupal no encontrada.'); }
-            $group = db()->prepare("SELECT id, subject_id, pass_file_path FROM client_pmi_habilitations WHERE client_id = ? AND project_id = ? AND area = 'personal' AND habilitation_type = 'grupal' AND group_title = ? FOR UPDATE");
+            $group = db()->prepare("SELECT id, subject_id, pass_file_path FROM client_pmi_habilitations WHERE client_id = ? AND project_id = ? AND area = 'personal' AND habilitation_type = 'grupal' AND is_hidden = 0 AND group_title = ? FOR UPDATE");
             $group->execute([$clientId, $projectId, $oldTitle]);
             $oldMembers = [];
             $sharedPass = null;
@@ -141,7 +141,7 @@ try {
                 $oldMembers[(int) $member['subject_id']] = (int) $member['id'];
                 if ($member['pass_file_path']) $sharedPass = $member['pass_file_path'];
             }
-            $renameConflict = db()->prepare("SELECT 1 FROM client_pmi_habilitations WHERE client_id = ? AND project_id = ? AND area = 'personal' AND habilitation_type = 'grupal' AND group_title = ? AND group_title <> ? LIMIT 1");
+            $renameConflict = db()->prepare("SELECT 1 FROM client_pmi_habilitations WHERE client_id = ? AND project_id = ? AND area = 'personal' AND habilitation_type = 'grupal' AND is_hidden = 0 AND group_title = ? AND group_title <> ? LIMIT 1");
             $renameConflict->execute([$clientId, $projectId, $groupTitle, $oldTitle]);
             if ($renameConflict->fetchColumn()) { throw new DomainException('Ya existe otra habilitación grupal con ese título.'); }
             $updateGroup = db()->prepare("UPDATE client_pmi_habilitations SET group_title = :group_title, has_pass = :has_pass, has_validity = :has_validity, registration_date = :registration_date, start_date = :start_date, end_date = :end_date WHERE id = :id");
@@ -172,7 +172,7 @@ try {
             $previous = $existing->fetch();
             if (!$previous) { throw new DomainException('Habilitación no encontrada.'); }
             if ($isGroup && $previous['habilitation_type'] === 'grupal' && trim((string) $previous['group_title']) !== '' && $previous['group_title'] !== $groupTitle) {
-                $renameGroup = db()->prepare("UPDATE client_pmi_habilitations SET group_title = ? WHERE client_id = ? AND project_id = ? AND area = 'personal' AND habilitation_type = 'grupal' AND group_title = ?");
+                $renameGroup = db()->prepare("UPDATE client_pmi_habilitations SET group_title = ? WHERE client_id = ? AND project_id = ? AND area = 'personal' AND habilitation_type = 'grupal' AND is_hidden = 0 AND group_title = ?");
                 $renameGroup->execute([$groupTitle, $clientId, $projectId, $previous['group_title']]);
             }
             $stmt = db()->prepare('UPDATE client_pmi_habilitations SET area = :area, subject_id = :subject_id, habilitation_type = :habilitation_type, group_title = :group_title, has_pass = :has_pass, has_validity = :has_validity, registration_date = :registration_date, start_date = :start_date, end_date = :end_date WHERE id = :id AND client_id = :client_id AND project_id = :project_id');

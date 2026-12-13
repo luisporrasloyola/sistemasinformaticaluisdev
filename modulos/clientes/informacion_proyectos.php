@@ -12,8 +12,12 @@ $requirementsTotal = "(SELECT COUNT(*) FROM client_pmi_general_position_requirem
 $requirementsComplete = "(SELECT COUNT(*) FROM client_pmi_general_position_requirements pr JOIN requirements_catalog rc ON rc.id=pr.requirement_id JOIN worker_requirements wr ON wr.id=(SELECT latest.id FROM worker_requirements latest WHERE latest.worker_id=h.subject_id AND latest.position_id=pr.position_id AND latest.requirement_id=pr.requirement_id ORDER BY latest.registration_date DESC,latest.id DESC LIMIT 1) WHERE pr.client_id=h.client_id AND pr.project_id=h.project_id AND pr.position_id=pos.id AND wr.end_date IS NOT NULL AND wr.end_date <> '0000-00-00')";
 $formatsTotal = "(SELECT COUNT(DISTINCT fc.id) FROM client_pmi_format_documents fd JOIN client_pmi_format_catalog fc ON fc.id=fd.catalog_id AND fc.client_id=fd.client_id AND fc.project_id=fd.project_id WHERE fd.client_id=h.client_id AND fd.project_id=h.project_id)";
 $formatsComplete = "(SELECT COUNT(DISTINCT fc.id) FROM client_pmi_format_documents fd JOIN client_pmi_format_catalog fc ON fc.id=fd.catalog_id AND fc.client_id=fd.client_id AND fc.project_id=fd.project_id JOIN client_pmi_habilitation_formats hf ON hf.habilitation_id=h.id AND hf.catalog_id=fc.id WHERE fd.client_id=h.client_id AND fd.project_id=h.project_id AND hf.end_date IS NOT NULL AND hf.end_date <> '0000-00-00')";
-$totalDocs = "($requirementsTotal + $formatsTotal)";
-$completeDocs = "($requirementsComplete + $formatsComplete)";
+$customTotal = "(SELECT COUNT(*) FROM client_pmi_custom_requirements r JOIN client_pmi_custom_requirement_positions rp ON rp.requirement_id=r.id WHERE r.client_id=h.client_id AND r.project_id=h.project_id AND rp.position_id=pos.id AND rp.active=1)";
+$customComplete = "(SELECT COUNT(*) FROM client_pmi_custom_requirements r JOIN client_pmi_custom_requirement_positions rp ON rp.requirement_id=r.id JOIN client_pmi_custom_requirement_records cr ON cr.requirement_id=r.id AND cr.position_id=rp.position_id AND cr.habilitation_id=h.id WHERE r.client_id=h.client_id AND r.project_id=h.project_id AND rp.position_id=pos.id AND rp.active=1 AND cr.end_date IS NOT NULL AND cr.end_date <> '0000-00-00')";
+$totalDocs = "($requirementsTotal + $formatsTotal + $customTotal)";
+$completeDocs = "($requirementsComplete + $formatsComplete + $customComplete)";
+$today = date('Y-m-d');
+// Los pases anteriores sin fecha de fin conservan su disponibilidad hasta registrar una.
 $eligible = "((h.has_pass=1 AND h.pass_file_path IS NOT NULL AND h.pass_file_path <> '') OR ($totalDocs > 0 AND 200 * $completeDocs >= 199 * $totalDocs))";
 $positionsJoin = " LEFT JOIN (SELECT hp.habilitation_id, p.id, p.name
     FROM client_pmi_habilitation_positions hp
@@ -30,7 +34,7 @@ if ($search !== '') {
                    WHERE a.project_id=p.id AND c.business_name LIKE :client ESCAPE '!')
         OR EXISTS (SELECT 1 FROM client_pmi_habilitations h JOIN workers w ON w.id=h.subject_id
                    JOIN client_project_assignments a ON a.client_id=h.client_id AND a.project_id=h.project_id
-                   $positionsJoin WHERE h.project_id=p.id AND h.area='personal' AND $eligible
+                   $positionsJoin WHERE h.project_id=p.id AND h.area='personal' AND h.is_hidden=0 AND $eligible
                    AND (w.full_name LIKE :worker ESCAPE '!' OR w.document_number LIKE :document ESCAPE '!')))";
     $params = [':project' => $term, ':ruc' => $term, ':client' => $term, ':worker' => $term, ':document' => $term];
 }
@@ -64,7 +68,7 @@ if ($expandedProjectId && in_array($expandedProjectId, array_map('intval', array
     $detailFrom = " FROM client_pmi_habilitations h JOIN workers w ON w.id=h.subject_id JOIN clients c ON c.id=h.client_id
         JOIN client_project_assignments a ON a.client_id=h.client_id AND a.project_id=h.project_id
         $positionsJoin
-        WHERE h.project_id=:project AND h.area='personal'";
+        WHERE h.project_id=:project AND h.area='personal' AND h.is_hidden=0";
     $detailFrom .= " AND $eligible";
     $detailParams = ['project' => $expandedProjectId];
     if ($search !== '') {
@@ -85,7 +89,7 @@ if ($expandedProjectId && in_array($expandedProjectId, array_map('intval', array
     $detailsTotal = (int) $detailCount->fetchColumn();
     $detailsPages = max(1, (int) ceil($detailsTotal / 10));
     $detailsPage = min($detailsPage, $detailsPages);
-    $detailQuery = db()->prepare('SELECT h.id,h.client_id,h.project_id,h.subject_id,h.has_pass,h.pass_file_path,h.has_validity,h.registration_date,h.start_date,h.end_date,w.full_name,w.document_number,c.business_name,pos.name AS position_name' . $detailFrom . ' ORDER BY w.full_name,h.id DESC,pos.name,pos.id LIMIT :limit OFFSET :offset');
+    $detailQuery = db()->prepare('SELECT h.id,h.client_id,h.project_id,h.subject_id,h.has_pass,h.pass_file_path,h.pass_end_date,h.has_validity,h.registration_date,h.start_date,h.end_date,w.full_name,w.document_number,c.business_name,pos.id AS position_id,pos.name AS position_name' . $detailFrom . ' ORDER BY w.full_name,h.id DESC,pos.name,pos.id LIMIT :limit OFFSET :offset');
     foreach ($detailParams as $key => $value) $detailQuery->bindValue(':' . $key, $value, $key === 'project' ? PDO::PARAM_INT : PDO::PARAM_STR);
     $detailQuery->bindValue(':limit', 10, PDO::PARAM_INT);
     $detailQuery->bindValue(':offset', ($detailsPage - 1) * 10, PDO::PARAM_INT);
@@ -109,8 +113,12 @@ require __DIR__ . '/../../includes/header.php';
 .project-personnel-row .badge { max-width: 100%; font-size: .61rem; line-height: 1.15; white-space: normal; overflow-wrap: break-word; text-align: left; vertical-align: middle; }
 .project-personnel-vigencia { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
 .project-personnel-action { text-align: center; }
+.project-personnel-actions-wrap { display:flex; align-items:center; gap:5px; }
+.project-personnel-actions-wrap .project-personnel-action { flex:1; min-width:0; }
+.project-remove-position { flex:0 0 auto; padding:2px 5px; font-size:.68rem; line-height:1.2; }
 .project-personnel-action .btn, .project-personnel-action > .badge { width: 100%; font-size: .63rem; white-space: normal; }
-.project-personnel-action .project-pass-download { display: flex; justify-content: center; align-items: center; min-height: 20px; padding: 2px 12px; border: 0; border-radius: 999px; background: #81c82b; color: #102f08; font-size: .58rem; font-weight: 700; text-align: center; line-height: 1.1; white-space: nowrap; text-decoration: none; }
+.project-personnel-row .project-personnel-action > .badge { text-align: center; }
+.project-personnel-action .project-pass-download { display: flex; justify-content: center; align-items: center; min-height: 20px; padding: 2px 4px; border: 0; border-radius: 999px; background: #81c82b; color: #102f08; font-size: .5rem; font-weight: 700; text-align: center; line-height: 1.1; white-space: nowrap; text-decoration: none; }
 .project-personnel-action .project-pass-download:hover, .project-personnel-action .project-pass-download:focus-visible { background: #70b51c; color: #102f08; }
 .table tbody tr.project-details-row:hover td:first-child { box-shadow: none !important; }
 .project-information-table { width: 100%; table-layout: fixed; }
@@ -141,13 +149,13 @@ require __DIR__ . '/../../includes/header.php';
                     <?php if (!$canManageCatalog && !$canManageProjects): ?>—<?php endif; ?></td></tr>
             <?php if ($isExpanded): ?><tr class="project-details-row"><td colspan="3" class="p-2 bg-light">
                 <div class="project-personnel-list">
-                <?php foreach ($personnel as $person): $personId=(int) $person['id']; $passAvailable=(int) $person['has_pass'] === 1 && !empty($person['pass_file_path']); $positionName = $person['position_name']; ?>
+                <?php foreach ($personnel as $person): $personId=(int) $person['id']; $passExpired=!empty($person['pass_end_date']) && $person['pass_end_date'] < $today; $passAvailable=(int) $person['has_pass'] === 1 && !empty($person['pass_file_path']) && !$passExpired; $positionName = $person['position_name']; ?>
                     <div class="project-personnel-row">
                         <div class="project-personnel-cell project-personnel-person"><span class="badge text-bg-success">PERSONAL</span><strong><?= e($person['full_name']) ?></strong><small class="text-muted"><?= e($person['document_number'] ?: '-') ?></small></div>
                         <div class="project-personnel-cell"><?= e($person['business_name']) ?></div>
                         <div class="project-personnel-cell"><span class="text-muted project-personnel-position-label">Puesto:</span> <?php if ($positionName !== null): ?><span class="badge text-bg-primary me-1"><?= e($positionName) ?></span><?php else: ?>—<?php endif; ?></div>
                         <div class="project-personnel-cell project-personnel-vigencia"><strong>Vigencia</strong> <span><span class="text-muted">Registro:</span> <?= !empty($person['registration_date']) ? e(date('d/m/Y', strtotime($person['registration_date']))) : '-' ?></span> <span><span class="text-muted">Inicio:</span> <?= !empty($person['start_date']) ? e(date('d/m/Y', strtotime($person['start_date']))) : '-' ?></span> <span><span class="text-muted">Fin:</span> <?= !empty($person['end_date']) ? e(date('d/m/Y', strtotime($person['end_date']))) : '-' ?></span></div>
-                        <div class="project-personnel-cell project-personnel-action"><?php if ($passAvailable && $canViewPmi): ?><a class="btn project-pass-download" href="<?= e(APP_URL . '/modulos/clientes/pmi_habilitaciones_pase_archivo.php?' . http_build_query(['cliente_id'=>(int) $person['client_id'],'proyecto_id'=>(int) $person['project_id'],'habilitacion_id'=>$personId,'descargar'=>1])) ?>">HABILITADO - descargar pase</a><?php elseif ($passAvailable): ?><span class="badge text-bg-secondary">Pase disponible</span><?php else: ?><span class="badge text-bg-light border text-dark">Sin pase cargado</span><?php endif; ?></div>
+                        <div class="project-personnel-cell project-personnel-actions-wrap"><div class="project-personnel-action"><?php if ($passAvailable && $canViewPmi): ?><a class="btn project-pass-download" href="<?= e(APP_URL . '/modulos/clientes/pmi_habilitaciones_pase_archivo.php?' . http_build_query(['cliente_id'=>(int) $person['client_id'],'proyecto_id'=>(int) $person['project_id'],'habilitacion_id'=>$personId,'descargar'=>1])) ?>">HABILITADO - descargar pase</a><?php elseif ($passAvailable): ?><span class="badge text-bg-secondary">Pase disponible</span><?php elseif ($passExpired && !empty($person['pass_file_path'])): ?><span class="badge text-bg-light border text-dark">Pase vencido</span><?php else: ?><span class="badge text-bg-light border text-dark">Sin pase cargado</span><?php endif; ?></div><?php if ($canViewPmi && !empty($person['position_id'])): ?><button class="btn btn-outline-danger project-remove-position js-remove-habilitation-position" type="button" data-client="<?= (int)$person['client_id'] ?>" data-project="<?= (int)$person['project_id'] ?>" data-habilitation="<?= $personId ?>" data-position="<?= (int)$person['position_id'] ?>" data-worker="<?= e($person['full_name']) ?>" data-position-name="<?= e($positionName) ?>" title="Quitar puesto de la habilitación" aria-label="Quitar <?= e($positionName) ?> de <?= e($person['full_name']) ?>"><i class="fa-solid fa-trash" aria-hidden="true"></i></button><?php endif; ?></div>
                     </div>
                 <?php endforeach; ?>
                 </div>
@@ -175,6 +183,19 @@ require __DIR__ . '/../../includes/header.php';
 <?php endif; ?>
 <script>
 document.addEventListener('DOMContentLoaded', () => {
+    document.querySelectorAll('.js-remove-habilitation-position').forEach(button => button.addEventListener('click', async () => {
+        const result = await Swal.fire({icon:'warning',title:'¿Quitar este puesto?',text:'Se quitará «' + button.dataset.positionName + '» de la habilitación de ' + button.dataset.worker + '. Los demás puestos y archivos se conservarán.',showCancelButton:true,confirmButtonText:'Sí, quitar',cancelButtonText:'Cancelar',confirmButtonColor:'#dc3545'});
+        if (!result.isConfirmed) return;
+        button.disabled = true;
+        const body = new FormData();
+        body.set('csrf_token', <?= json_encode(csrf_token()) ?>); body.set('client_id',button.dataset.client); body.set('proyecto_id',button.dataset.project); body.set('habilitation_id',button.dataset.habilitation); body.set('position_id',button.dataset.position);
+        try {
+            const response = await fetch(<?= json_encode(APP_URL . '/modulos/clientes/pmi_quitar_puesto.php') ?>,{method:'POST',body});
+            const data = await response.json();
+            if (!response.ok || !data.ok) throw new Error(data.message || 'No se pudo quitar el puesto.');
+            location.reload();
+        } catch (error) { button.disabled=false; Swal.fire('Atención',error.message,'warning'); }
+    }));
     const documentsModal = document.getElementById('projectDocumentsModal');
     const documentsClient = document.getElementById('projectDocumentsClient');
     const documentsFrame = document.getElementById('projectDocumentsFrame');
