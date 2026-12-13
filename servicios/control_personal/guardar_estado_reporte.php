@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../includes/security.php';
 require_once __DIR__ . '/../../includes/attendance_report_data.php';
 require_once __DIR__ . '/../../includes/attendance_report_closure.php';
+require_once __DIR__ . '/../../includes/attendance_change_history.php';
 require_module_access('control_personal.reporte_asistencias');
 header('Content-Type: application/json; charset=utf-8');
 if (!is_admin()) json_response(['ok'=>false,'message'=>'Solo un administrador puede corregir la asistencia.'],403);
@@ -38,6 +39,8 @@ try {
         $pdo->prepare('INSERT INTO attendance_daily_result_overrides(worker_id,work_date,attendance_result,updated_by_user_id) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE attendance_result=VALUES(attendance_result),updated_by_user_id=VALUES(updated_by_user_id),updated_at=CURRENT_TIMESTAMP')
             ->execute([(int)$worker,$date,$status,$actor]);
     }
+    $labels=['puntual'=>'Asistió sin incidencias','tardanza'=>'Asistió con tardanza','falta'=>'Faltó'];
+    attendance_change_log($pdo,(int)$worker,$date,$actor,'Estado de asistencia',(string)($row['state_label'] ?? ''),$labels[$status]);
     $pdo->commit(); json_response(['ok'=>true,'message'=>'Estado actualizado.']);
 } catch (DomainException $error) {
     if (isset($pdo) && $pdo->inTransaction()) $pdo->rollBack(); json_response(['ok'=>false,'message'=>$error->getMessage(),'needs_marks'=>$needsMarks],409);

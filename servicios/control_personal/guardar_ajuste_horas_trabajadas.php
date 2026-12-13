@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../includes/security.php';
 require_once __DIR__ . '/../../includes/attendance_report_data.php';
 require_once __DIR__ . '/../../includes/attendance_report_closure.php';
+require_once __DIR__ . '/../../includes/attendance_change_history.php';
 require_module_access('control_personal.reporte_asistencias');
 header('Content-Type: application/json; charset=utf-8');
 if (!is_admin()) json_response(['ok' => false, 'message' => 'Solo un administrador puede ajustar horas trabajadas.'], 403);
@@ -38,9 +39,12 @@ try {
     $userId = (int) (current_user()['id'] ?? 0) ?: null;
     $enable = $pdo->prepare('INSERT INTO attendance_worked_hour_adjustments (worker_id, work_date, enabled_by_user_id) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE enabled_by_user_id = VALUES(enabled_by_user_id), enabled_at = NOW()');
     $disable = $pdo->prepare('DELETE FROM attendance_worked_hour_adjustments WHERE worker_id = ? AND work_date = ?');
+    $existing = $pdo->prepare('SELECT 1 FROM attendance_worked_hour_adjustments WHERE worker_id=? AND work_date=?');
     foreach ($requested as $date => $enabled) {
+        $existing->execute([(int)$workerId,$date]); $wasEnabled=(bool)$existing->fetchColumn();
         if ($enabled) $enable->execute([(int) $workerId, $date, $userId]);
         else $disable->execute([(int) $workerId, $date]);
+        attendance_change_log($pdo,(int)$workerId,$date,$userId,'Ajuste +1 h',$wasEnabled ? 'Activado' : 'Desactivado',$enabled ? 'Activado' : 'Desactivado');
     }
     $pdo->commit();
     json_response(['ok' => true, 'message' => 'Ajustes guardados.']);

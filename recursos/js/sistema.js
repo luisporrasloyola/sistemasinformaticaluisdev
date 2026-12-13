@@ -854,9 +854,10 @@ function initAttendanceMatrixDetail() {
         let records;
         try { records = JSON.parse(manualForm?._viewedCell?.dataset.fieldHighlights || 'null'); } catch (_) { return; }
         const info = Array.isArray(records) ? records.find(item => Number(item.entry_id) === Number(pair?.entry_mark_id)) : records;
-        if (!info || !Array.isArray(info.fields) || !pair || Number(info.entry_id) !== Number(pair.entry_mark_id)) return;
+        const daily = Array.isArray(records) ? records.find(item => Number(item.entry_id) === 0) : null;
+        if (!pair) return;
         const ids = {entry_time:['matrixManualEntry'], exit_time:['matrixManualExit'], entry_location:['matrixManualEntryLocation'], exit_location:['matrixManualExitLocation'], exit_date:['matrixManualExitDay','matrixManualExitDate'], schedule:['matrixManualScheduleSelect'], project:['matrixManualProject']};
-        info.fields.forEach(field => (ids[field] || []).forEach(id => document.getElementById(id)?.closest('.attendance-mark-input, .attendance-manual-schedule')?.classList.add('manual-field-highlight')));
+        [...(info?.fields || []), ...(daily?.fields || [])].forEach(field => (ids[field] || []).forEach(id => document.getElementById(id)?.closest('.attendance-mark-input, .attendance-manual-schedule')?.classList.add('manual-field-highlight')));
     };
     const manualSnapshot = () => Array.from(document.querySelectorAll('#attendanceManualCorrectionForm input, #attendanceManualCorrectionForm select, #attendanceManualCorrectionForm textarea'))
         .filter((control) => !['worker_id', 'mark_date'].includes(control.name) && control.id !== 'matrixDayType')

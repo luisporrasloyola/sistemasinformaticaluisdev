@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../includes/security.php';
 require_once __DIR__ . '/../../includes/attendance_report_data.php';
 require_once __DIR__ . '/../../includes/attendance_report_closure.php';
+require_once __DIR__ . '/../../includes/attendance_change_history.php';
 require_module_access('control_personal.reporte_asistencias');
 header('Content-Type: application/json; charset=utf-8');
 if (!is_admin()) json_response(['ok' => false, 'message' => 'Solo un administrador puede duplicar horas extras.'], 403);
@@ -52,9 +53,12 @@ try {
     $userId = (int) (current_user()['id'] ?? 0) ?: null;
     $enable = $pdo->prepare('INSERT INTO attendance_worked_hour_doublings (worker_id, work_date, enabled_by_user_id) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE enabled_by_user_id = VALUES(enabled_by_user_id), enabled_at = NOW()');
     $disable = $pdo->prepare('DELETE FROM attendance_worked_hour_doublings WHERE worker_id = ? AND work_date = ?');
+    $existing = $pdo->prepare('SELECT 1 FROM attendance_worked_hour_doublings WHERE worker_id=? AND work_date=?');
     foreach ($requested as $date => $enabled) {
+        $existing->execute([(int)$workerId,$date]); $wasEnabled=(bool)$existing->fetchColumn();
         if ($enabled) $enable->execute([(int) $workerId, $date, $userId]);
         else $disable->execute([(int) $workerId, $date]);
+        attendance_change_log($pdo,(int)$workerId,$date,$userId,'Duplicación de horas extras',$wasEnabled ? 'Activada' : 'Desactivada',$enabled ? 'Activada' : 'Desactivada');
     }
     $pdo->commit();
     json_response(['ok' => true, 'message' => 'Duplicación de horas extras guardada.', 'changed' => count($requested)]);

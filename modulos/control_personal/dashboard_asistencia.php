@@ -476,6 +476,35 @@ try {
 } catch (PDOException $error) {
     if ($error->getCode() !== '42S02') throw $error;
 }
+$indicatorSources = [
+    ['attendance_daily_segment_projects', 'project'],
+    ['attendance_daily_segment_locations', null],
+    ['attendance_daily_project_overrides', 'daily_project'],
+    ['attendance_daily_result_overrides', 'result'],
+];
+foreach ($indicatorSources as [$table, $field]) {
+    try {
+        foreach (array_chunk(array_keys($matrixRows), 400) as $ids) {
+            $marks = implode(',', array_fill(0, count($ids), '?'));
+            $stmt = db()->prepare("SELECT a.*,u.name AS administrator FROM $table a LEFT JOIN users u ON u.id=a.updated_by_user_id WHERE a.worker_id IN ($marks) AND a.work_date BETWEEN ? AND ?");
+            $stmt->execute([...$ids,$monthStart,$monthEnd]);
+            foreach ($stmt as $item) {
+                $wid=(int)$item['worker_id']; $date=(string)$item['work_date'];
+                $previous=$manualAdjustmentsByWorkerDate[$wid][$date]['created_at'] ?? '';
+                if ((string)$item['updated_at'] > (string)$previous) $manualAdjustmentsByWorkerDate[$wid][$date]=['administrator'=>$item['administrator'],'created_at'=>$item['updated_at'],'reason'=>'Corrección de asistencia'];
+                $entry=(int)($item['entry_mark_id'] ?? 0);
+                if ($entry) {
+                    $key=$field ?? ($item['mark_type'] === 'entrada' ? 'entry_location' : 'exit_location');
+                    $found=false;
+                    foreach ($manualFieldHighlights[$wid][$date] ?? [] as $i=>$record) if ($record['entry_id'] === $entry) { $manualFieldHighlights[$wid][$date][$i]['fields'][]=$key; $found=true; break; }
+                    if (!$found) $manualFieldHighlights[$wid][$date][]=['entry_id'=>$entry,'exit_id'=>0,'fields'=>[$key]];
+                } elseif ($field === 'daily_project') {
+                    $manualFieldHighlights[$wid][$date][]=['entry_id'=>0,'exit_id'=>0,'fields'=>['project']];
+                }
+            }
+        }
+    } catch (PDOException $error) { if ($error->getCode() !== '42S02') throw $error; }
+}
 $matrixSummary = [];
 foreach ($matrixRows as $workerId => $worker) {
     $matrixSummary[$workerId] = [

@@ -624,7 +624,10 @@ if ($workerId > 0) {
         $workerIdsForBanks = array_map(static fn(array $person): int => (int) $person['id'], $workers);
         $bankPlaceholders = implode(',', array_fill(0, count($workerIdsForBanks), '?'));
         try {
-            $bankStmt = db()->prepare("SELECT a.worker_id, b.name AS bank_name, a.account_number, a.currency, a.cci
+            $walletColumn = true;
+            try { db()->query('SELECT wallets_json FROM worker_bank_accounts LIMIT 0'); }
+            catch (PDOException $error) { if ($error->getCode() !== '42S22') throw $error; $walletColumn = false; }
+            $bankStmt = db()->prepare("SELECT a.worker_id, b.name AS bank_name, a.account_number, a.currency, a.cci, " . ($walletColumn ? 'a.wallets_json' : 'NULL AS wallets_json') . "
                 FROM worker_bank_accounts a JOIN worker_bank_catalog b ON b.id = a.bank_id
                 WHERE a.worker_id IN ($bankPlaceholders) ORDER BY a.worker_id, a.id");
             $bankStmt->execute($workerIdsForBanks);
@@ -1599,6 +1602,8 @@ document.addEventListener('DOMContentLoaded', () => {
                                 <small>N.º <?= e($account['account_number']) ?> · CCI <?= e($account['cci']) ?></small>
                             </div>
                         <?php endforeach; ?>
+                        <?php $allWallets = []; foreach ($listBankAccounts[(int) $person['id']] ?? [] as $account) { $wallets = json_decode((string) ($account['wallets_json'] ?? ''), true); if (!is_array($wallets)) continue; foreach ($wallets as $wallet) { if (is_array($wallet) && is_string($wallet['name'] ?? null) && is_string($wallet['number'] ?? null) && trim($wallet['name']) !== '' && trim($wallet['number']) !== '') $allWallets[] = $wallet; } } ?>
+                        <?php if ($allWallets): ?><div class="personal-expense-wallets"><?php foreach ($allWallets as $wallet): ?><small><strong><?= e($wallet['name']) ?>:</strong> <?= e($wallet['number']) ?></small><?php endforeach; ?></div><?php endif; ?>
                         <?php if (empty($listBankAccounts[(int) $person['id']])): ?>—<?php endif; ?>
                     </td>
                     <td class="text-nowrap" data-order="<?= isset($listBalances[(int) $person['id']]) ? (int) $listBalances[(int) $person['id']] : '' ?>"><?= isset($listBalances[(int) $person['id']]) ? 'S/ ' . number_format($listBalances[(int) $person['id']] / 100, 2, '.', ',') : '—' ?></td>
@@ -1615,6 +1620,8 @@ document.addEventListener('DOMContentLoaded', () => {
 #gastosPersonalTable th,#gastosPersonalTable td { padding:.5rem .55rem; }
 #gastosPersonalTable .personal-expense-bank-cell { min-width:190px; max-width:300px; overflow-wrap:anywhere; }
 #gastosPersonalTable .personal-expense-bank-account + .personal-expense-bank-account { border-top:1px solid #e4eaf2; margin-top:.35rem; padding-top:.35rem; }
+#gastosPersonalTable .personal-expense-wallets { border-top:1px solid #cbd5e1; margin-top:.4rem; padding-top:.4rem; }
+#gastosPersonalTable .personal-expense-wallets small { display:block; font-size:.76rem; line-height:1.3; }
 #gastosPersonalTable .personal-expense-bank-account strong { font-weight:650; }
 #gastosPersonalTable .personal-expense-bank-account span { color:#64748b; font-size:.76rem; }
 #gastosPersonalTable .personal-expense-bank-account small { display:block; font-size:.76rem; line-height:1.3; }

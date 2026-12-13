@@ -16,7 +16,9 @@ try {
     $projectId = pmi_project_id($clientId, $_POST);
     $target .= '&proyecto_id=' . $projectId;
     $id = max(0, (int) ($_POST['id'] ?? 0));
-    if (($_POST['action'] ?? '') === 'delete_group') {
+    if (($_POST['action'] ?? '') === 'duplicate') {
+        require __DIR__ . '/pmi_habilitaciones_duplicar.php';
+    } elseif (($_POST['action'] ?? '') === 'delete_group') {
         db()->beginTransaction();
         $lead = db()->prepare("SELECT group_title FROM client_pmi_habilitations WHERE id = ? AND client_id = ? AND project_id = ? AND area = 'personal' AND habilitation_type = 'grupal' FOR UPDATE");
         $lead->execute([$id, $clientId, $projectId]);
@@ -106,7 +108,7 @@ try {
             if ($dates['end_date'] < $dates['start_date']) { throw new DomainException('La fecha de fin debe ser posterior al inicio.'); }
         }
         db()->beginTransaction();
-        if ($area === 'equipo') {
+        if ($area === 'equipo' && !$id) {
             $existingEquipment = db()->prepare("SELECT id FROM client_pmi_habilitations WHERE client_id = ? AND project_id = ? AND area = 'equipo' AND subject_id = ? AND id <> ? LIMIT 1 FOR UPDATE");
             $existingEquipment->execute([$clientId, $projectId, $subjectId, $id]);
             if ($existingEquipment->fetchColumn()) throw new DomainException('Ya existe una habilitación para este equipo.');

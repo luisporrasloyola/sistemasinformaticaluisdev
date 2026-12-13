@@ -7661,6 +7661,40 @@ input[type="checkbox"]:active {
 #attendanceMatrixDetailModal .attendance-manual-location .select2-container{width:100%!important;min-width:0;max-width:100%}
 #attendanceMatrixDetailModal .attendance-manual-location .select2-selection--single{min-height:39px!important;border-color:#cbd5e1!important;border-radius:9px!important;background:#fff!important}
 #attendanceMatrixDetailModal .attendance-manual-location.manual-field-highlight .select2-selection--single{border-color:#a78bfa!important;background:#f5f3ff!important;box-shadow:0 0 0 2px rgba(139,92,246,.15)}
+
+/* Correcciones guardadas compartidas por el dashboard y el reporte. */
+#attendanceMatrixDetailModal .manual-field-highlight > label,
+#attendanceMatrixDetailModal .manual-field-highlight .attendance-exit-label label{color:#6d28d9!important}
+#attendanceMatrixDetailModal .manual-field-highlight .form-control,
+#attendanceMatrixDetailModal .manual-field-highlight .form-select,
+#attendanceMatrixDetailModal .manual-field-highlight .select2-selection,
+#attendanceMatrixDetailModal .attendance-manual-location.manual-field-highlight .select2-selection--single,
+.attendance-daily-grid .report-manual-edited{border-color:#a78bfa!important;background:#f5f3ff!important;box-shadow:0 0 0 2px rgba(139,92,246,.15)!important}
+.attendance-daily-grid .report-last-editor{min-width:110px;color:#14532d;font-size:.7rem;overflow-wrap:anywhere}
+.attendance-history-modal .modal-content{border:0;border-radius:16px;overflow:hidden}
+.attendance-history-modal .modal-header{background:#f1f6ff;border-bottom:1px solid #dbe6f5;padding:20px}
+.attendance-history-modal .modal-title{color:#183b70;font-size:1.05rem;font-weight:750}
+.attendance-history-event{margin-bottom:16px;border:1px solid #dce5f0;border-radius:12px;overflow:hidden}
+.attendance-history-event header{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;padding:12px 14px;background:#f7faff;color:#183b70;font-size:.82rem}
+.attendance-history-event table{width:100%;table-layout:fixed;font-size:.78rem}
+.attendance-history-event th,.attendance-history-event td{padding:10px 12px;vertical-align:top;border:1px solid #e5ebf3;overflow-wrap:anywhere;white-space:pre-wrap}
+.attendance-history-event th{background:#f8fafc;color:#52637c;font-weight:700}
+.attendance-history-event td:last-child{background:#f0fdf4;color:#166534}
+.attendance-history-reason{padding:8px 12px;color:#64748b;font-size:.75rem;border-top:1px solid #e5ebf3}
+.attendance-hour-panels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.attendance-hour-panels .attendance-hour-purchases{min-width:0;margin:0}
+.attendance-hour-panels .attendance-hour-action-buttons{flex-wrap:wrap;gap:6px}
+.attendance-hour-panels .attendance-hour-action-buttons .btn{padding:7px 9px;font-size:.75rem}
+.attendance-hour-panels .attendance-hour-purchases .table{font-size:.64rem;line-height:1.3}
+.attendance-hour-panels .table th,.attendance-hour-panels .table td{padding:.3rem .22rem;vertical-align:middle}
+.attendance-hour-panels .table .btn{padding:.2rem .32rem;font-size:.68rem;line-height:1.2}
+@media(max-width:900px){.attendance-hour-panels{grid-template-columns:1fr}}
+.attendance-report-controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0;align-items:stretch}
+.attendance-report-controls .report-early-overtime-toolbar,.attendance-report-controls .report-worked-double-toolbar{min-width:0;margin:0;align-items:flex-start;flex-wrap:wrap;align-content:flex-start}
+.attendance-report-controls .report-early-overtime-toolbar>div{width:100%}
+.attendance-report-controls .report-worked-double-copy{flex:1 1 150px}
+.attendance-report-controls .report-early-overtime-toolbar .btn,.attendance-report-controls .report-worked-double-toolbar .btn{max-width:100%;margin-top:auto;white-space:normal}
+@media(max-width:850px){.attendance-report-controls{grid-template-columns:1fr}}
 #attendanceMatrixDetailModal .attendance-manual-location .select2-selection__rendered{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:37px!important;padding-left:12px!important;padding-right:34px!important;font-size:.84rem}
 #attendanceMatrixDetailModal .attendance-manual-location .select2-selection__arrow{height:37px!important}
 #attendanceMatrixDetailModal .select2-container--open{z-index:1085}

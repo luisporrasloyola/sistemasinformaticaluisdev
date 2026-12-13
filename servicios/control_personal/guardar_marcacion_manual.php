@@ -7,6 +7,7 @@ require_once __DIR__ . '/../../includes/attendance_report_closure.php';
 require_once __DIR__ . '/../../includes/attendance_calendar.php';
 require_once __DIR__ . '/../../includes/attendance_labor_regime_correction.php';
 require_once __DIR__ . '/../../includes/attendance_work_segments.php';
+require_once __DIR__ . '/../../includes/attendance_change_history.php';
 
 require_role('Administrador');
 verify_csrf($_POST['csrf_token'] ?? null);
@@ -437,8 +438,16 @@ try {
     if ($requestedLaborRegime !== '') attendance_labor_regime_correct($pdo, $workerId, $markDate, $requestedLaborRegime, $laborReason, $actorId);
     if ($dailyProjectChanged) {
         try {
+            $previousDaily = $pdo->prepare('SELECT project_id FROM attendance_daily_project_overrides WHERE worker_id=? AND work_date=? FOR UPDATE');
+            $previousDaily->execute([$workerId,$projectViewDate]);
+            $previousDailyId = $previousDaily->fetchColumn();
+            if ($previousDailyId === false) $previousDailyId = $beforeMarks['entrada']['project_id'] ?? null;
+            $projectNameStmt = $pdo->prepare('SELECT name FROM attendance_projects WHERE id=?');
+            $projectNameStmt->execute([(int)$previousDailyId]); $previousDailyName=$projectNameStmt->fetchColumn() ?: 'Sin proyecto';
+            $projectNameStmt->execute([(int)$dailyProjectId]); $newDailyName=$projectNameStmt->fetchColumn() ?: 'Sin proyecto';
             $dailyProject = $pdo->prepare('INSERT INTO attendance_daily_project_overrides (worker_id, work_date, project_id, updated_by_user_id) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE project_id=VALUES(project_id), updated_by_user_id=VALUES(updated_by_user_id), updated_at=CURRENT_TIMESTAMP');
             $dailyProject->execute([$workerId, $projectViewDate, $dailyProjectId ?: null, $actorId]);
+            attendance_change_log($pdo,(int)$workerId,$projectViewDate,$actorId,'Proyecto',(string)$previousDailyName,(string)$newDailyName);
         } catch (PDOException $error) {
             if ($error->getCode() === '42S02') throw new DomainException('Para guardar el proyecto por fecha, instale attendance_daily_project_overrides.sql.');
             throw $error;

@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../includes/security.php';
 require_once __DIR__ . '/../../includes/attendance_report_data.php';
 require_once __DIR__ . '/../../includes/attendance_report_closure.php';
+require_once __DIR__ . '/../../includes/attendance_change_history.php';
 require_module_access('control_personal.reporte_asistencias');
 header('Content-Type: application/json; charset=utf-8');
 if (!is_admin()) json_response(['ok'=>false,'message'=>'Solo un administrador puede cambiar el lugar.'],403);
@@ -18,19 +19,20 @@ try {
     $pdo = db(); $pdo->beginTransaction();
     attendance_report_assert_range_editable((int) $worker, $date, $date, $pdo, true);
     $report = attendance_report_build($date, $date, (int) $worker);
-    $found = false;
+    $found = false; $previousLocation = null;
     foreach ($report['individual_rows'] as $row) foreach ($row['mark_pairs'] ?? [] as $pair) {
-        if ((int) $pair['entry_mark_id'] === (int) $entry && ($type === 'entrada' || !empty($pair['exit_mark_id']))) $found = true;
+        if ((int) $pair['entry_mark_id'] === (int) $entry && ($type === 'entrada' || !empty($pair['exit_mark_id']))) { $found = true; $previousLocation=(string)($pair[$type === 'entrada' ? 'entry_location' : 'exit_location'] ?? ''); }
     }
     foreach ($report['individual_rows'] as $row) {
         $prefix = $type === 'entrada' ? 'entry' : 'exit';
         if (empty($row['mark_pairs']) && (int) ($row[$prefix . '_mark_id'] ?? 0) === (int) $entry) $found = true;
     }
     if (!$found) throw new DomainException('La marcación ya no está disponible para esa fecha.');
-    $check = $pdo->prepare('SELECT id FROM attendance_locations WHERE id=? AND status=1'); $check->execute([(int) $location]);
-    if (!$check->fetchColumn()) throw new DomainException('El lugar ya no está disponible.');
+    $check = $pdo->prepare('SELECT name FROM attendance_locations WHERE id=? AND status=1'); $check->execute([(int) $location]);
+    $locationName=$check->fetchColumn(); if ($locationName === false) throw new DomainException('El lugar ya no está disponible.');
     $save = $pdo->prepare('INSERT INTO attendance_daily_segment_locations(worker_id,work_date,entry_mark_id,mark_type,location_id,updated_by_user_id) VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE location_id=VALUES(location_id),updated_by_user_id=VALUES(updated_by_user_id),updated_at=CURRENT_TIMESTAMP');
     $save->execute([(int)$worker,$date,(int)$entry,$type,(int)$location,(int)(current_user()['id'] ?? 0) ?: null]);
+    attendance_change_log($pdo,(int)$worker,$date,(int)(current_user()['id'] ?? 0) ?: null,$type === 'entrada' ? 'Lugar de entrada' : 'Lugar de salida',$previousLocation,(string)$locationName);
     $pdo->commit(); json_response(['ok'=>true,'message'=>'Lugar actualizado.']);
 } catch (DomainException $error) {
     if (isset($pdo) && $pdo->inTransaction()) $pdo->rollBack();

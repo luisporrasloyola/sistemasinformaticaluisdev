@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../../includes/security.php';
 require_once __DIR__ . '/../../includes/attendance_report_data.php';
 require_once __DIR__ . '/../../includes/attendance_report_closure.php';
+require_once __DIR__ . '/../../includes/attendance_change_history.php';
 require_module_access('control_personal.reporte_asistencias');
 header('Content-Type: application/json; charset=utf-8');
 if (!is_admin()) json_response(['ok' => false, 'message' => 'Solo un administrador puede cambiar el proyecto.'], 403);
@@ -22,9 +23,10 @@ try {
     if (!$report['worker'] || empty($report['individual_rows'])) throw new DomainException('No se encontró el registro de esa fecha.');
     $project = $pdo->prepare('SELECT name FROM attendance_projects WHERE id = ? AND status = 1');
     $project->execute([(int) $projectId]);
-    if ($project->fetchColumn() === false) throw new DomainException('El proyecto ya no está disponible.');
+    $projectName=$project->fetchColumn(); if ($projectName === false) throw new DomainException('El proyecto ya no está disponible.');
     $save = $pdo->prepare('INSERT INTO attendance_daily_project_overrides (worker_id, work_date, project_id, updated_by_user_id) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE project_id=VALUES(project_id), updated_by_user_id=VALUES(updated_by_user_id), updated_at=CURRENT_TIMESTAMP');
     $save->execute([(int) $workerId, $date, (int) $projectId, (int) (current_user()['id'] ?? 0) ?: null]);
+    attendance_change_log($pdo,(int)$workerId,$date,(int)(current_user()['id'] ?? 0) ?: null,'Proyecto',(string)($report['individual_rows'][0]['project'] ?? ''),(string)$projectName);
     $pdo->commit();
     json_response(['ok' => true, 'message' => 'Proyecto actualizado.']);
 } catch (DomainException $error) {

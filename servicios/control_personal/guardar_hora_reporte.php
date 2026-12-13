@@ -67,7 +67,7 @@ try {
         ->execute([$time.':00',$newStamp,$status,$status,(int)$markId,(int)$worker]);
     attendance_segments_assert_chronology($pdo,(int)$worker,(string)($pair['work_date'] ?? $mark['mark_date']));
     $audit=$pdo->prepare('INSERT INTO attendance_manual_adjustments(attendance_mark_id,worker_id,mark_date,mark_type,previous_time,new_time,previous_location_id,new_location_id,previous_status,new_status,reason,adjusted_by_user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
-    $audit->execute([(int)$markId,(int)$worker,(string)$mark['mark_date'],$mark['mark_type'],$mark['mark_time'],$time.':00',$mark['location_id'],$mark['location_id'],$mark['final_status'],$status,'Corrección desde reporte de asistencia',(int)(current_user()['id'] ?? 0) ?: null]);
+    $audit->execute([(int)$markId,(int)$worker,$date,$mark['mark_type'],$mark['mark_time'],$time.':00',$mark['location_id'],$mark['location_id'],$mark['final_status'],$status,'Corrección desde reporte de asistencia',(int)(current_user()['id'] ?? 0) ?: null]);
     try {
         $entryId = (int) ($pair['entry_mark_id'] ?? ($mark['mark_type'] === 'entrada' ? $markId : 0));
         $exitId = (int) ($pair['exit_mark_id'] ?? ($mark['mark_type'] === 'salida' ? $markId : 0));
