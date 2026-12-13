@@ -7,14 +7,32 @@ $search = trim(is_string($_GET['q'] ?? null) ? $_GET['q'] : '');
 $search = mb_substr($search, 0, 100, 'UTF-8');
 $page = max(1, (int) ($_GET['pagina'] ?? 1));
 $perPage = 25;
+// La misma condición se utiliza para buscar personal y para mostrar sus filas.
+$requirementsTotal = "(SELECT COUNT(*) FROM client_pmi_general_position_requirements pr JOIN requirements_catalog rc ON rc.id=pr.requirement_id WHERE pr.client_id=h.client_id AND pr.project_id=h.project_id AND pr.position_id=pos.id)";
+$requirementsComplete = "(SELECT COUNT(*) FROM client_pmi_general_position_requirements pr JOIN requirements_catalog rc ON rc.id=pr.requirement_id JOIN worker_requirements wr ON wr.id=(SELECT latest.id FROM worker_requirements latest WHERE latest.worker_id=h.subject_id AND latest.position_id=pr.position_id AND latest.requirement_id=pr.requirement_id ORDER BY latest.registration_date DESC,latest.id DESC LIMIT 1) WHERE pr.client_id=h.client_id AND pr.project_id=h.project_id AND pr.position_id=pos.id AND wr.end_date IS NOT NULL AND wr.end_date <> '0000-00-00')";
+$formatsTotal = "(SELECT COUNT(DISTINCT fc.id) FROM client_pmi_format_documents fd JOIN client_pmi_format_catalog fc ON fc.id=fd.catalog_id AND fc.client_id=fd.client_id AND fc.project_id=fd.project_id WHERE fd.client_id=h.client_id AND fd.project_id=h.project_id)";
+$formatsComplete = "(SELECT COUNT(DISTINCT fc.id) FROM client_pmi_format_documents fd JOIN client_pmi_format_catalog fc ON fc.id=fd.catalog_id AND fc.client_id=fd.client_id AND fc.project_id=fd.project_id JOIN client_pmi_habilitation_formats hf ON hf.habilitation_id=h.id AND hf.catalog_id=fc.id WHERE fd.client_id=h.client_id AND fd.project_id=h.project_id AND hf.end_date IS NOT NULL AND hf.end_date <> '0000-00-00')";
+$totalDocs = "($requirementsTotal + $formatsTotal)";
+$completeDocs = "($requirementsComplete + $formatsComplete)";
+$eligible = "((h.has_pass=1 AND h.pass_file_path IS NOT NULL AND h.pass_file_path <> '') OR ($totalDocs > 0 AND 200 * $completeDocs >= 199 * $totalDocs))";
+$positionsJoin = " LEFT JOIN (SELECT hp.habilitation_id, p.id, p.name
+    FROM client_pmi_habilitation_positions hp
+    JOIN client_pmi_habilitations ph ON ph.id=hp.habilitation_id AND ph.area='personal'
+    JOIN worker_positions wp ON wp.worker_id=ph.subject_id AND wp.position_id=hp.position_id
+    JOIN client_pmi_general_positions gp ON gp.client_id=ph.client_id AND gp.project_id=ph.project_id AND gp.position_id=hp.position_id
+    JOIN positions p ON p.id=hp.position_id) pos ON pos.habilitation_id=h.id";
 $where = ' WHERE EXISTS (SELECT 1 FROM client_project_assignments a WHERE a.project_id=p.id)';
 $params = [];
 if ($search !== '') {
     $term = '%' . strtr($search, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
     $where .= " AND (p.name LIKE :project ESCAPE '!' OR ap.ruc LIKE :ruc ESCAPE '!'
         OR EXISTS (SELECT 1 FROM client_project_assignments a JOIN clients c ON c.id=a.client_id
-                   WHERE a.project_id=p.id AND c.business_name LIKE :client ESCAPE '!'))";
-    $params = [':project' => $term, ':ruc' => $term, ':client' => $term];
+                   WHERE a.project_id=p.id AND c.business_name LIKE :client ESCAPE '!')
+        OR EXISTS (SELECT 1 FROM client_pmi_habilitations h JOIN workers w ON w.id=h.subject_id
+                   JOIN client_project_assignments a ON a.client_id=h.client_id AND a.project_id=h.project_id
+                   $positionsJoin WHERE h.project_id=p.id AND h.area='personal' AND $eligible
+                   AND (w.full_name LIKE :worker ESCAPE '!' OR w.document_number LIKE :document ESCAPE '!')))";
+    $params = [':project' => $term, ':ruc' => $term, ':client' => $term, ':worker' => $term, ':document' => $term];
 }
 $from = ' FROM client_project_catalog p LEFT JOIN attendance_projects ap ON ap.name=p.name';
 $count = db()->prepare('SELECT COUNT(*)' . $from . $where);
@@ -36,6 +54,7 @@ if ($projects) {
     foreach ($clientQuery as $row) $projectClients[(int) $row['project_id']][] = ['id'=>(int) $row['id'], 'name'=>$row['business_name']];
 }
 $expandedProjectId = max(0, (int) ($_GET['detalle'] ?? 0));
+if ($search !== '' && !isset($_GET['detalle']) && count($projects) === 1) $expandedProjectId = (int) $projects[0]['id'];
 $detailsPage = max(1, (int) ($_GET['detalle_pagina'] ?? 1));
 $detailsPages = 1;
 $detailsTotal = 0;
@@ -44,28 +63,30 @@ if ($expandedProjectId && in_array($expandedProjectId, array_map('intval', array
     // El avance es el mismo que muestra PMI: requisitos del puesto y formatos con fecha de fin.
     $detailFrom = " FROM client_pmi_habilitations h JOIN workers w ON w.id=h.subject_id JOIN clients c ON c.id=h.client_id
         JOIN client_project_assignments a ON a.client_id=h.client_id AND a.project_id=h.project_id
-        LEFT JOIN (SELECT hp.habilitation_id, p.id, p.name
-            FROM client_pmi_habilitation_positions hp
-            JOIN client_pmi_habilitations ph ON ph.id=hp.habilitation_id AND ph.area='personal'
-            JOIN worker_positions wp ON wp.worker_id=ph.subject_id AND wp.position_id=hp.position_id
-            JOIN client_pmi_general_positions gp ON gp.client_id=ph.client_id AND gp.project_id=ph.project_id AND gp.position_id=hp.position_id
-            JOIN positions p ON p.id=hp.position_id) pos ON pos.habilitation_id=h.id
+        $positionsJoin
         WHERE h.project_id=:project AND h.area='personal'";
-    $requirementsTotal = "(SELECT COUNT(*) FROM client_pmi_general_position_requirements pr JOIN requirements_catalog rc ON rc.id=pr.requirement_id WHERE pr.client_id=h.client_id AND pr.project_id=h.project_id AND pr.position_id=pos.id)";
-    $requirementsComplete = "(SELECT COUNT(*) FROM client_pmi_general_position_requirements pr JOIN requirements_catalog rc ON rc.id=pr.requirement_id JOIN worker_requirements wr ON wr.id=(SELECT latest.id FROM worker_requirements latest WHERE latest.worker_id=h.subject_id AND latest.position_id=pr.position_id AND latest.requirement_id=pr.requirement_id ORDER BY latest.registration_date DESC,latest.id DESC LIMIT 1) WHERE pr.client_id=h.client_id AND pr.project_id=h.project_id AND pr.position_id=pos.id AND wr.end_date IS NOT NULL AND wr.end_date <> '0000-00-00')";
-    $formatsTotal = "(SELECT COUNT(DISTINCT fc.id) FROM client_pmi_format_documents fd JOIN client_pmi_format_catalog fc ON fc.id=fd.catalog_id AND fc.client_id=fd.client_id AND fc.project_id=fd.project_id WHERE fd.client_id=h.client_id AND fd.project_id=h.project_id)";
-    $formatsComplete = "(SELECT COUNT(DISTINCT fc.id) FROM client_pmi_format_documents fd JOIN client_pmi_format_catalog fc ON fc.id=fd.catalog_id AND fc.client_id=fd.client_id AND fc.project_id=fd.project_id JOIN client_pmi_habilitation_formats hf ON hf.habilitation_id=h.id AND hf.catalog_id=fc.id WHERE fd.client_id=h.client_id AND fd.project_id=h.project_id AND hf.end_date IS NOT NULL AND hf.end_date <> '0000-00-00')";
-    $totalDocs = "($requirementsTotal + $formatsTotal)";
-    $completeDocs = "($requirementsComplete + $formatsComplete)";
-    // PMI redondea el porcentaje; la condición reproduce ese mismo redondeo.
-    $detailFrom .= " AND ((h.has_pass=1 AND h.pass_file_path IS NOT NULL AND h.pass_file_path <> '') OR ($totalDocs > 0 AND 200 * $completeDocs >= 199 * $totalDocs))";
+    $detailFrom .= " AND $eligible";
+    $detailParams = ['project' => $expandedProjectId];
+    if ($search !== '') {
+        $currentProject = current(array_filter($projects, static fn(array $item): bool => (int) $item['id'] === $expandedProjectId));
+        $projectMatches = mb_stripos((string) $currentProject['name'], $search, 0, 'UTF-8') !== false
+            || mb_stripos((string) ($currentProject['ruc'] ?? ''), $search, 0, 'UTF-8') !== false;
+        foreach ($projectClients[$expandedProjectId] ?? [] as $associatedClient) {
+            if (mb_stripos((string) $associatedClient['name'], $search, 0, 'UTF-8') !== false) { $projectMatches = true; break; }
+        }
+        if (!$projectMatches) {
+            $detailFrom .= " AND (w.full_name LIKE :detail_worker ESCAPE '!' OR w.document_number LIKE :detail_document ESCAPE '!')";
+            $detailParams['detail_worker'] = $term;
+            $detailParams['detail_document'] = $term;
+        }
+    }
     $detailCount = db()->prepare('SELECT COUNT(*)' . $detailFrom);
-    $detailCount->execute(['project' => $expandedProjectId]);
+    $detailCount->execute($detailParams);
     $detailsTotal = (int) $detailCount->fetchColumn();
     $detailsPages = max(1, (int) ceil($detailsTotal / 10));
     $detailsPage = min($detailsPage, $detailsPages);
     $detailQuery = db()->prepare('SELECT h.id,h.client_id,h.project_id,h.subject_id,h.has_pass,h.pass_file_path,h.has_validity,h.registration_date,h.start_date,h.end_date,w.full_name,w.document_number,c.business_name,pos.name AS position_name' . $detailFrom . ' ORDER BY w.full_name,h.id DESC,pos.name,pos.id LIMIT :limit OFFSET :offset');
-    $detailQuery->bindValue(':project', $expandedProjectId, PDO::PARAM_INT);
+    foreach ($detailParams as $key => $value) $detailQuery->bindValue(':' . $key, $value, $key === 'project' ? PDO::PARAM_INT : PDO::PARAM_STR);
     $detailQuery->bindValue(':limit', 10, PDO::PARAM_INT);
     $detailQuery->bindValue(':offset', ($detailsPage - 1) * 10, PDO::PARAM_INT);
     $detailQuery->execute();
@@ -105,8 +126,8 @@ require __DIR__ . '/../../includes/header.php';
 <div class="page-title"><div><h1>Información de proyectos</h1><p>Proyectos asociados a clientes.</p></div></div>
 <div class="work-panel">
     <form class="d-flex justify-content-end align-items-center gap-2 flex-wrap mb-3" method="get" role="search">
-        <label class="visually-hidden" for="projectClientSearch">Buscar proyecto, cliente o RUC</label>
-        <input class="form-control form-control-sm" style="width:min(320px,100%)" id="projectClientSearch" name="q" type="search" maxlength="100" value="<?= e($search) ?>" placeholder="Proyecto, cliente o RUC">
+        <label class="visually-hidden" for="projectClientSearch">Buscar proyecto, cliente, RUC o personal</label>
+        <input class="form-control form-control-sm" style="width:min(320px,100%)" id="projectClientSearch" name="q" type="search" maxlength="100" value="<?= e($search) ?>" placeholder="Proyecto, cliente, RUC o personal">
         <button class="btn btn-success btn-sm" type="submit">Buscar</button>
     </form>
     <div class="table-responsive"><table class="table table-hover align-middle mb-0 project-information-table">
