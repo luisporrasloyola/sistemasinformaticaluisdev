@@ -370,7 +370,7 @@ function attendance_report_early_credit(int $authorizedMinutes, bool $holiday): 
 /** Una sola hora de almuerzo por jornada completa, después de cualquier duplicación de feriado. */
 function attendance_report_worked_after_lunch(int $workedMinutes, bool $completed): int
 {
-    return $completed ? max(0, $workedMinutes - 60) : max(0, $workedMinutes);
+    return $completed && $workedMinutes > 60 ? $workedMinutes - 60 : max(0, $workedMinutes);
 }
 
 function attendance_report_note(int $workerId, string $dateFrom, string $dateTo): ?array
@@ -924,7 +924,7 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
             // Un feriado sin marcaciones no representa horas trabajadas.
             $holidayScheduleCredit = false;
             $completedForLunch = (bool) ($entry && $exit);
-            $lunchDeductionMinutes = $completedForLunch ? min(60, $workedMinutes) : 0;
+            $lunchDeductionMinutes = $completedForLunch && $workedMinutes > 60 ? 60 : 0;
             $workedMinutes = attendance_report_worked_after_lunch($workedMinutes, $completedForLunch);
             if ($activeSegmentDay) {
                 $workedMinutes = (int) $segmentDay['net_minutes'];

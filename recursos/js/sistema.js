@@ -81,6 +81,34 @@ document.querySelectorAll('.attendance-daily-grid .report-daily-project, .attend
     select.updateProjectLabel = update;
     select.addEventListener('change', update);
     update();
+    if (window.Swal) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'report-selector-modal-button';
+        const title = select.getAttribute('aria-label') || 'Seleccionar opción';
+        button.setAttribute('aria-label', title);
+        wrapper.append(button);
+        select.classList.add('report-selector-modal-native');
+        select.tabIndex = -1;
+        button.addEventListener('click', async () => {
+            if (select.disabled) return;
+            const options = {};
+            Array.from(select.options).forEach(option => {
+                if (!option.disabled || option.selected) options[option.value] = option.textContent.trim();
+            });
+            const result = await Swal.fire({
+                title, input: 'select', inputOptions: options, inputValue: select.value,
+                showCancelButton: true, confirmButtonText: 'Guardar', cancelButtonText: 'Cancelar',
+                confirmButtonColor: '#286b35', cancelButtonColor: '#b4ecb5',
+                customClass: {popup: 'report-exit-dialog', cancelButton: 'report-exit-dialog-cancel'}
+            });
+            if (!result.isConfirmed || result.value === select.value) return;
+            const chosen = Array.from(select.options).find(option => option.value === result.value && !option.disabled);
+            if (!chosen) return;
+            select.value = result.value;
+            select.dispatchEvent(new Event('change', {bubbles: true}));
+        });
+    }
 });
 
 // Sincroniza la altura de cada tramo entre las cinco columnas del reporte.
@@ -165,7 +193,16 @@ document.querySelectorAll('.report-correct-boundary-exit').forEach(button => {
 document.querySelectorAll('.report-edit-mark-time').forEach(input => {
     const original = input.value;
     let saving = false;
-    input.title = 'Cambie la hora y pulse Enter o salga del campo para guardar.';
+    const control = document.createElement('span');
+    control.className = 'report-time-modal-control';
+    const editButton = document.createElement('button');
+    editButton.type = 'button';
+    editButton.className = 'report-correct-boundary-exit';
+    editButton.textContent = original;
+    editButton.setAttribute('aria-label', `${input.getAttribute('aria-label')}: ${original}. Clic para editar`);
+    input.parentNode.insertBefore(control, input);
+    control.append(input, editButton);
+    input.hidden = true;
     const saveTime = async () => {
         if (saving) return;
         if (!input.value || input.value === original) { input.value = original; return; }
@@ -189,10 +226,31 @@ document.querySelectorAll('.report-edit-mark-time').forEach(input => {
             saving = false;
         }
     };
-    input.addEventListener('blur', saveTime);
-    input.addEventListener('keydown', event => {
-        if (event.key === 'Enter') { event.preventDefault(); saveTime(); }
-        if (event.key === 'Escape') { input.value = original; input.blur(); }
+    editButton.addEventListener('click', async () => {
+        const label = input.getAttribute('aria-label') || 'Hora';
+        const date = input.dataset.workDate.split('-').reverse().join('/');
+        let time;
+        if (window.Swal) {
+            const result = await Swal.fire({
+                title: `Editar ${label.toLowerCase()}`,
+                text: `Ingrese la hora del ${date} (HH:MM).`,
+                input: 'text', inputValue: input.value,
+                inputAttributes: {placeholder: 'HH:MM', inputmode: 'numeric', maxlength: '5', 'aria-label': label},
+                showCancelButton: true, confirmButtonText: 'Aceptar', cancelButtonText: 'Cancelar',
+                confirmButtonColor: '#286b35', cancelButtonColor: '#b4ecb5',
+                customClass: {popup: 'report-exit-dialog', cancelButton: 'report-exit-dialog-cancel'},
+                inputValidator: value => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value.trim()) ? undefined : 'Ingrese una hora válida, por ejemplo 18:30.'
+            });
+            if (!result.isConfirmed) return;
+            time = result.value.trim();
+        } else {
+            time = prompt(`Ingrese la ${label.toLowerCase()} del ${date} (HH:MM).`, input.value);
+            if (time === null) return;
+            time = time.trim();
+            if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) { alert('Ingrese una hora válida, por ejemplo 18:30.'); return; }
+        }
+        input.value = time;
+        await saveTime();
     });
 });
 

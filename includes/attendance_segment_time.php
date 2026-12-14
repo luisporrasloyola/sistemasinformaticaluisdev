@@ -60,8 +60,7 @@ function attendance_segment_subtract(array $work, array $excluded): array
 
 /**
  * Recibe tramos completos y devuelve minutos brutos, refrigerio y netos por trabajador/fecha real.
- * Aplica 60 minutos una sola vez por fecha al acumular 510 minutos brutos;
- * los sábados el umbral es de 300 minutos.
+ * Aplica 60 minutos una sola vez por fecha cuando se acumula más de una hora bruta.
  * La asignación central del descuento solo sirve para clasificar extras; no representa
  * una hora real de almuerzo ni requiere una franja configurada.
  */
@@ -127,10 +126,9 @@ function attendance_segment_daily_totals(array $segments, array $scheduleDays): 
                 $credited[] = [$start, $end];
             }
             $breakWindows = attendance_segment_union($breaks[$worker][$date] ?? []);
-            $weekday = (int) (new DateTimeImmutable($date))->format('N');
             {
                 $breakWindows = [];
-                $remaining = $gross >= ($weekday === 6 ? 300 : 510) ? 3600 : 0;
+                $remaining = $gross > 60 ? 3600 : 0;
                 $middle = intdiv($grossSeconds - $remaining, 2);
                 foreach ($actual as [$start, $end]) {
                     if ($remaining === 0) break;
