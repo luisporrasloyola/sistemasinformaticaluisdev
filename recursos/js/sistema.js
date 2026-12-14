@@ -254,6 +254,30 @@ document.querySelectorAll('.report-edit-mark-time').forEach(input => {
     });
 });
 
+document.querySelectorAll('.report-route-edit').forEach(button => {
+    button.addEventListener('click', async () => {
+        const options = {};
+        try { JSON.parse(button.dataset.options || '[]').forEach(item => { options[String(item.id)] = item.name; }); }
+        catch (_) { Swal.fire('Atención', 'No se pudieron cargar los lugares.', 'warning'); return; }
+        const result = await Swal.fire({title:'Editar lugar del recorrido', input:'select', inputOptions:options, inputValue:button.dataset.locationId || '', inputPlaceholder:'Seleccione un lugar', showCancelButton:true, confirmButtonText:'Guardar', cancelButtonText:'Cancelar', confirmButtonColor:'#286b35', cancelButtonColor:'#b4ecb5', customClass:{popup:'report-exit-dialog',cancelButton:'report-exit-dialog-cancel'}, inputValidator:value => value ? undefined : 'Seleccione un lugar.'});
+        if (!result.isConfirmed) return;
+        const body = new FormData();
+        body.append('csrf_token', csrf);
+        body.append('worker_id', button.dataset.workerId);
+        body.append('work_date', button.dataset.workDate);
+        body.append('id', button.dataset.id);
+        body.append('kind', button.dataset.kind);
+        body.append('location_id', result.value);
+        button.disabled = true;
+        try {
+            const response = await fetch(`${BASE_URL}/servicios/control_personal/guardar_lugar_recorrido_reporte.php`, {method:'POST', body});
+            const data = await response.json();
+            if (!response.ok || !data.ok) throw new Error(data.message || 'No se pudo guardar el lugar.');
+            window.location.reload();
+        } catch (error) { await Swal.fire('Atención', error.message || 'No se pudo guardar el lugar.', 'warning'); button.disabled = false; }
+    });
+});
+
 document.querySelectorAll('.report-daily-location').forEach(select => {
     let savedValue = select.value;
     select.addEventListener('change', async () => {

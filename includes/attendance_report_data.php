@@ -1404,7 +1404,7 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
         } catch (Throwable $error) { $trips=[]; }
 
         try {
-            $quickMarksStmt = db()->prepare("SELECT am.mark_date, am.marked_at, am.mark_type, am.location_id,
+            $quickMarksStmt = db()->prepare("SELECT am.id, am.mark_date, am.marked_at, am.mark_type, am.location_id,
                     l.name AS location_name, p.name AS project_name,
                     COALESCE(sd.entry_time,sd.entry_start) AS schedule_entry_time,
                     COALESCE(sd.exit_time,sd.exit_start) AS schedule_exit_time
@@ -1431,6 +1431,8 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                     $startTimestamp = strtotime((string) $previous['marked_at']);
                     $endTimestamp = strtotime((string) $quickMark['marked_at']);
                     $trips[] = [
+                        'route_mark_id' => (int) $quickMark['id'],
+                        'location_id' => (int) $quickMark['location_id'],
                         'trip_date' => $quickDate,
                         'started_at' => (string) $previous['marked_at'],
                         'ended_at' => (string) $quickMark['marked_at'],
