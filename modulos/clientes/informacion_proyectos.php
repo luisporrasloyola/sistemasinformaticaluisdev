@@ -5,6 +5,18 @@ require_module_access('clientes.informacion_proyectos');
 
 $search = trim(is_string($_GET['q'] ?? null) ? $_GET['q'] : '');
 $search = mb_substr($search, 0, 100, 'UTF-8');
+$passFilter = is_string($_GET['pase'] ?? null) ? $_GET['pase'] : '';
+if (!in_array($passFilter, ['', 'con', 'sin'], true)) $passFilter = '';
+$dateFrom = is_string($_GET['desde'] ?? null) ? trim($_GET['desde']) : '';
+$dateTo = is_string($_GET['hasta'] ?? null) ? trim($_GET['hasta']) : '';
+$registrationDate = is_string($_GET['registro'] ?? null) ? trim($_GET['registro']) : '';
+$dateError = '';
+foreach ([$dateFrom, $dateTo, $registrationDate] as $dateValue) {
+    if ($dateValue === '') continue;
+    $parsedDate = DateTimeImmutable::createFromFormat('!Y-m-d', $dateValue);
+    if (!$parsedDate || $parsedDate->format('Y-m-d') !== $dateValue) $dateError = 'Ingrese fechas válidas.';
+}
+if (!$dateError && $dateFrom !== '' && $dateTo !== '' && $dateFrom > $dateTo) $dateError = 'La fecha desde no puede ser posterior a la fecha hasta.';
 $page = max(1, (int) ($_GET['pagina'] ?? 1));
 $perPage = 25;
 // La misma condición se utiliza para buscar personal y para mostrar sus filas.
@@ -25,18 +37,34 @@ $positionsJoin = " LEFT JOIN (SELECT hp.habilitation_id, p.id, p.name
     JOIN worker_positions wp ON wp.worker_id=ph.subject_id AND wp.position_id=hp.position_id
     JOIN client_pmi_general_positions gp ON gp.client_id=ph.client_id AND gp.project_id=ph.project_id AND gp.position_id=hp.position_id
     JOIN positions p ON p.id=hp.position_id) pos ON pos.habilitation_id=h.id";
+$passCondition = $passFilter === 'con' ? "(h.has_pass=1 AND h.pass_file_path IS NOT NULL AND h.pass_file_path <> '')"
+    : ($passFilter === 'sin' ? "(COALESCE(h.has_pass,0)<>1 OR h.pass_file_path IS NULL OR h.pass_file_path='')" : '1=1');
+$dateCondition = '1=1';
+if ($dateError !== '') {
+    $dateCondition = '1=0';
+} elseif ($dateFrom !== '' || $dateTo !== '') {
+    // Se incluyen vigencias que se cruzan con el rango, no solo las que comienzan dentro de él.
+    $dateCondition = "(h.start_date IS NOT NULL AND h.end_date IS NOT NULL AND h.start_date <> '0000-00-00' AND h.end_date <> '0000-00-00'";
+    if ($dateFrom !== '') $dateCondition .= ' AND h.end_date >= ' . db()->quote($dateFrom);
+    if ($dateTo !== '') $dateCondition .= ' AND h.start_date <= ' . db()->quote($dateTo);
+    $dateCondition .= ')';
+}
+if ($dateError === '' && $registrationDate !== '') $dateCondition .= ' AND h.registration_date = ' . db()->quote($registrationDate);
 $where = ' WHERE EXISTS (SELECT 1 FROM client_project_assignments a WHERE a.project_id=p.id)';
 $params = [];
 if ($search !== '') {
     $term = '%' . strtr($search, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
     $where .= " AND (p.name LIKE :project ESCAPE '!' OR ap.ruc LIKE :ruc ESCAPE '!'
-        OR EXISTS (SELECT 1 FROM client_project_assignments a JOIN clients c ON c.id=a.client_id
-                   WHERE a.project_id=p.id AND c.business_name LIKE :client ESCAPE '!')
         OR EXISTS (SELECT 1 FROM client_pmi_habilitations h JOIN workers w ON w.id=h.subject_id
+                   JOIN clients c ON c.id=h.client_id
                    JOIN client_project_assignments a ON a.client_id=h.client_id AND a.project_id=h.project_id
-                   $positionsJoin WHERE h.project_id=p.id AND h.area='personal' AND h.is_hidden=0 AND $eligible
-                   AND (w.full_name LIKE :worker ESCAPE '!' OR w.document_number LIKE :document ESCAPE '!')))";
-    $params = [':project' => $term, ':ruc' => $term, ':client' => $term, ':worker' => $term, ':document' => $term];
+                   $positionsJoin WHERE h.project_id=p.id AND h.area='personal' AND h.is_hidden=0 AND $eligible AND $passCondition AND $dateCondition
+                   AND (c.business_name LIKE :client ESCAPE '!' OR w.full_name LIKE :worker ESCAPE '!' OR w.document_number LIKE :document ESCAPE '!'
+                        OR pos.name LIKE :position ESCAPE '!')))";
+    $params = [':project' => $term, ':ruc' => $term, ':client' => $term, ':worker' => $term, ':document' => $term, ':position' => $term];
+}
+if ($passFilter !== '' || $dateFrom !== '' || $dateTo !== '' || $registrationDate !== '' || $dateError !== '') {
+    $where .= " AND EXISTS (SELECT 1 FROM client_pmi_habilitations h JOIN client_project_assignments a ON a.client_id=h.client_id AND a.project_id=h.project_id $positionsJoin WHERE h.project_id=p.id AND h.area='personal' AND h.is_hidden=0 AND $eligible AND $passCondition AND $dateCondition)";
 }
 $from = ' FROM client_project_catalog p LEFT JOIN attendance_projects ap ON ap.name=p.name';
 $count = db()->prepare('SELECT COUNT(*)' . $from . $where);
@@ -58,7 +86,7 @@ if ($projects) {
     foreach ($clientQuery as $row) $projectClients[(int) $row['project_id']][] = ['id'=>(int) $row['id'], 'name'=>$row['business_name']];
 }
 $expandedProjectId = max(0, (int) ($_GET['detalle'] ?? 0));
-if ($search !== '' && !isset($_GET['detalle']) && count($projects) === 1) $expandedProjectId = (int) $projects[0]['id'];
+if (($search !== '' || $passFilter !== '' || $dateFrom !== '' || $dateTo !== '' || $registrationDate !== '') && !isset($_GET['detalle']) && count($projects) === 1) $expandedProjectId = (int) $projects[0]['id'];
 $detailsPage = max(1, (int) ($_GET['detalle_pagina'] ?? 1));
 $detailsPages = 1;
 $detailsTotal = 0;
@@ -69,19 +97,18 @@ if ($expandedProjectId && in_array($expandedProjectId, array_map('intval', array
         JOIN client_project_assignments a ON a.client_id=h.client_id AND a.project_id=h.project_id
         $positionsJoin
         WHERE h.project_id=:project AND h.area='personal' AND h.is_hidden=0";
-    $detailFrom .= " AND $eligible";
+    $detailFrom .= " AND $eligible AND $passCondition AND $dateCondition";
     $detailParams = ['project' => $expandedProjectId];
     if ($search !== '') {
         $currentProject = current(array_filter($projects, static fn(array $item): bool => (int) $item['id'] === $expandedProjectId));
         $projectMatches = mb_stripos((string) $currentProject['name'], $search, 0, 'UTF-8') !== false
             || mb_stripos((string) ($currentProject['ruc'] ?? ''), $search, 0, 'UTF-8') !== false;
-        foreach ($projectClients[$expandedProjectId] ?? [] as $associatedClient) {
-            if (mb_stripos((string) $associatedClient['name'], $search, 0, 'UTF-8') !== false) { $projectMatches = true; break; }
-        }
         if (!$projectMatches) {
-            $detailFrom .= " AND (w.full_name LIKE :detail_worker ESCAPE '!' OR w.document_number LIKE :detail_document ESCAPE '!')";
+            $detailFrom .= " AND (w.full_name LIKE :detail_worker ESCAPE '!' OR w.document_number LIKE :detail_document ESCAPE '!' OR c.business_name LIKE :detail_client ESCAPE '!' OR pos.name LIKE :detail_position ESCAPE '!')";
             $detailParams['detail_worker'] = $term;
             $detailParams['detail_document'] = $term;
+            $detailParams['detail_client'] = $term;
+            $detailParams['detail_position'] = $term;
         }
     }
     $detailCount = db()->prepare('SELECT COUNT(*)' . $detailFrom);
@@ -99,14 +126,16 @@ if ($expandedProjectId && in_array($expandedProjectId, array_map('intval', array
 $canManageProjects = current_user_can_module('control_personal.proyectos');
 $canManageCatalog = current_user_can_module('clientes.informacion');
 $canViewPmi = current_user_can_module('clientes.pmi');
-$projectListUrl = static fn(array $extra = []): string => '?' . http_build_query(array_merge(['q'=>$search, 'pagina'=>$page], $extra));
+$projectListUrl = static fn(array $extra = []): string => '?' . http_build_query(array_merge(['q'=>$search, 'pase'=>$passFilter, 'desde'=>$dateFrom, 'hasta'=>$dateTo, 'registro'=>$registrationDate, 'pagina'=>$page], $extra));
 require __DIR__ . '/../../includes/header.php';
 ?>
 <style>
 .project-personnel-list { overflow-x: auto; }
 .project-personnel-row { display: grid; grid-template-columns: minmax(190px,1.25fr) minmax(180px,1.15fr) minmax(155px,1fr) minmax(255px,1.65fr) minmax(180px,1.1fr); align-items: stretch; min-width: 960px; background: #f3f8fd; border-radius: 6px; margin-bottom: 5px; color: #173253; font-size: .66rem; line-height: 1.25; }
+.project-personnel-row + .project-personnel-row { border-top: 1px solid #cbd5e1; }
 .project-personnel-cell { min-width: 0; padding: 5px 7px; align-self: center; overflow-wrap: break-word; }
-.project-personnel-cell + .project-personnel-cell { border-left: 1px solid #ccdae9; }
+.project-personnel-cell + .project-personnel-cell { position: relative; }
+.project-personnel-cell + .project-personnel-cell::before { content: ''; position: absolute; left: 0; top: 50%; height: 22px; width: 1px; background: #ccdae9; transform: translateY(-50%); }
 .project-personnel-person { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 5px; }
 .project-personnel-person > small { flex-basis: 100%; }
 .project-personnel-position-label { display: block; margin-bottom: 2px; }
@@ -134,10 +163,23 @@ require __DIR__ . '/../../includes/header.php';
 <div class="page-title"><div><h1>Información de proyectos</h1><p>Proyectos asociados a clientes.</p></div></div>
 <div class="work-panel">
     <form class="d-flex justify-content-end align-items-center gap-2 flex-wrap mb-3" method="get" role="search">
-        <label class="visually-hidden" for="projectClientSearch">Buscar proyecto, cliente, RUC o personal</label>
-        <input class="form-control form-control-sm" style="width:min(320px,100%)" id="projectClientSearch" name="q" type="search" maxlength="100" value="<?= e($search) ?>" placeholder="Proyecto, cliente, RUC o personal">
+        <label class="small text-muted" for="projectRegistrationDate">Registro</label>
+        <input class="form-control form-control-sm" style="width:auto" id="projectRegistrationDate" name="registro" type="date" value="<?= e($registrationDate) ?>" aria-label="Fecha de registro de la habilitación">
+        <label class="small text-muted" for="projectDateFrom">Desde</label>
+        <input class="form-control form-control-sm" style="width:auto" id="projectDateFrom" name="desde" type="date" value="<?= e($dateFrom) ?>" aria-label="Vigencia desde">
+        <label class="small text-muted" for="projectDateTo">Hasta</label>
+        <input class="form-control form-control-sm" style="width:auto" id="projectDateTo" name="hasta" type="date" value="<?= e($dateTo) ?>" aria-label="Vigencia hasta">
+        <label class="visually-hidden" for="projectPassFilter">Filtrar por pase</label>
+        <select class="form-select form-select-sm" style="width:auto" id="projectPassFilter" name="pase" aria-label="Filtrar por pase">
+            <option value="" <?= $passFilter === '' ? 'selected' : '' ?>>Todos los pases</option>
+            <option value="con" <?= $passFilter === 'con' ? 'selected' : '' ?>>Con pase</option>
+            <option value="sin" <?= $passFilter === 'sin' ? 'selected' : '' ?>>Sin pase</option>
+        </select>
+        <label class="visually-hidden" for="projectClientSearch">Buscar proyecto, cliente, RUC, personal o puesto</label>
+        <input class="form-control form-control-sm" style="width:min(320px,100%)" id="projectClientSearch" name="q" type="search" maxlength="100" value="<?= e($search) ?>" placeholder="Proyecto, cliente, RUC, personal o puesto">
         <button class="btn btn-success btn-sm" type="submit">Buscar</button>
     </form>
+    <?php if ($dateError !== ''): ?><div class="alert alert-warning py-2" role="alert"><?= e($dateError) ?></div><?php endif; ?>
     <div class="table-responsive"><table class="table table-hover align-middle mb-0 project-information-table">
         <thead><tr><th class="project-heading-name">Razón social</th><th class="project-heading-ruc">RUC</th><th class="project-heading-actions">Acciones</th></tr></thead><tbody>
         <?php foreach ($projects as $project): ?>
@@ -163,9 +205,9 @@ require __DIR__ . '/../../includes/header.php';
                 <?php if ($detailsPages > 1): ?><nav class="d-flex justify-content-end align-items-center gap-2 small" aria-label="Páginas de personal"><span>Página <?= $detailsPage ?> de <?= $detailsPages ?> · <?= $detailsTotal ?> registros</span><?php if ($detailsPage > 1): ?><a class="btn btn-sm btn-outline-secondary" href="<?= e($projectListUrl(['detalle'=>$expandedProjectId,'detalle_pagina'=>$detailsPage-1])) ?>">Anterior</a><?php endif; ?><?php if ($detailsPage < $detailsPages): ?><a class="btn btn-sm btn-outline-secondary" href="<?= e($projectListUrl(['detalle'=>$expandedProjectId,'detalle_pagina'=>$detailsPage+1])) ?>">Siguiente</a><?php endif; ?></nav><?php endif; ?>
             </td></tr><?php endif; ?>
         <?php endforeach; ?>
-        <?php if (!$projects): ?><tr><td colspan="3" class="text-center text-muted py-4"><?= $search !== '' ? 'No se encontraron proyectos para esta búsqueda.' : 'No hay proyectos asociados a clientes.' ?></td></tr><?php endif; ?>
+        <?php if (!$projects): ?><tr><td colspan="3" class="text-center text-muted py-4"><?= ($search !== '' || $passFilter !== '' || $dateFrom !== '' || $dateTo !== '' || $registrationDate !== '') ? 'No se encontraron proyectos para estos filtros.' : 'No hay proyectos asociados a clientes.' ?></td></tr><?php endif; ?>
         </tbody></table></div>
-    <?php if ($pages > 1): ?><nav class="d-flex justify-content-end align-items-center gap-2 mt-3" aria-label="Páginas de proyectos"><span class="small text-muted">Página <?= $page ?> de <?= $pages ?> · <?= $total ?> proyectos</span><?php if ($page > 1): ?><a class="btn btn-sm btn-outline-secondary" href="?<?= e(http_build_query(['q'=>$search,'pagina'=>$page-1])) ?>">Anterior</a><?php endif; ?><?php if ($page < $pages): ?><a class="btn btn-sm btn-outline-secondary" href="?<?= e(http_build_query(['q'=>$search,'pagina'=>$page+1])) ?>">Siguiente</a><?php endif; ?></nav><?php endif; ?>
+    <?php if ($pages > 1): ?><nav class="d-flex justify-content-end align-items-center gap-2 mt-3" aria-label="Páginas de proyectos"><span class="small text-muted">Página <?= $page ?> de <?= $pages ?> · <?= $total ?> proyectos</span><?php if ($page > 1): ?><a class="btn btn-sm btn-outline-secondary" href="?<?= e(http_build_query(['q'=>$search,'pase'=>$passFilter,'desde'=>$dateFrom,'hasta'=>$dateTo,'registro'=>$registrationDate,'pagina'=>$page-1])) ?>">Anterior</a><?php endif; ?><?php if ($page < $pages): ?><a class="btn btn-sm btn-outline-secondary" href="?<?= e(http_build_query(['q'=>$search,'pase'=>$passFilter,'desde'=>$dateFrom,'hasta'=>$dateTo,'registro'=>$registrationDate,'pagina'=>$page+1])) ?>">Siguiente</a><?php endif; ?></nav><?php endif; ?>
 </div>
 <?php if ($canViewPmi): ?>
 <div class="modal fade" id="projectDocumentsModal" tabindex="-1" aria-labelledby="projectDocumentsTitle" aria-hidden="true"><div class="modal-dialog modal-xl modal-dialog-centered"><div class="modal-content">

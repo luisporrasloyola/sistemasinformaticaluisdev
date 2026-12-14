@@ -68,6 +68,21 @@ if (reportNewAttendanceForm) {
     });
 }
 
+// El select nativo no admite varias líneas; la etiqueta refleja su opción actual.
+document.querySelectorAll('.attendance-daily-grid .report-daily-project, .attendance-daily-grid .report-segment-project, .attendance-daily-grid .report-daily-location').forEach(select => {
+    const wrapper = document.createElement('span');
+    wrapper.className = 'report-project-control' + (select.classList.contains('report-daily-location') ? ' report-location-control' : '');
+    const label = document.createElement('span');
+    label.className = 'report-project-label';
+    label.setAttribute('aria-hidden', 'true');
+    select.parentNode.insertBefore(wrapper, select);
+    wrapper.append(label, select);
+    const update = () => { label.textContent = select.selectedOptions[0]?.textContent.trim() || '—'; window.dispatchEvent(new Event('resize')); };
+    select.updateProjectLabel = update;
+    select.addEventListener('change', update);
+    update();
+});
+
 // Sincroniza la altura de cada tramo entre las cinco columnas del reporte.
 (() => {
     const table = document.querySelector('.attendance-daily-grid');
@@ -103,7 +118,26 @@ if (reportNewAttendanceForm) {
 document.querySelectorAll('.report-correct-boundary-exit').forEach(button => {
     button.addEventListener('click', async () => {
         const date = button.dataset.workDate.split('-').reverse().join('/');
-        const time = prompt(`Ingrese la hora real de salida del ${date} (HH:MM). Esto actualiza el tramo y las fechas posteriores.`);
+        let time;
+        if (window.Swal) {
+            const result = await Swal.fire({
+                title: 'Corregir hora de salida',
+                text: `Ingrese la hora real de salida del ${date} (HH:MM). Esto actualiza el tramo y las fechas posteriores.`,
+                input: 'text',
+                inputAttributes: {placeholder: 'HH:MM', inputmode: 'numeric', maxlength: '5', 'aria-label': 'Hora real de salida'},
+                showCancelButton: true,
+                confirmButtonText: 'Aceptar',
+                cancelButtonText: 'Cancelar',
+                confirmButtonColor: '#286b35',
+                cancelButtonColor: '#b4ecb5',
+                customClass: {popup: 'report-exit-dialog', cancelButton: 'report-exit-dialog-cancel'},
+                inputValidator: value => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value.trim()) ? undefined : 'Ingrese una hora válida, por ejemplo 18:30.'
+            });
+            if (!result.isConfirmed) return;
+            time = result.value;
+        } else {
+            time = prompt(`Ingrese la hora real de salida del ${date} (HH:MM). Esto actualiza el tramo y las fechas posteriores.`);
+        }
         if (time === null) return;
         if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time.trim())) {
             alert('Ingrese una hora válida, por ejemplo 18:30.');
@@ -180,6 +214,7 @@ document.querySelectorAll('.report-daily-location').forEach(select => {
             savedValue = select.value;
         } catch (error) {
             select.value = savedValue;
+            select.updateProjectLabel?.();
             alert(error.message || 'No se pudo guardar el lugar.');
         } finally { select.disabled = false; }
     });
@@ -202,6 +237,7 @@ document.querySelectorAll('.report-segment-project').forEach(select => {
             savedValue = select.value;
         } catch (error) {
             select.value = savedValue;
+            select.updateProjectLabel?.();
             alert(error.message || 'No se pudo guardar el proyecto.');
         } finally { select.disabled = false; }
     });
@@ -223,6 +259,7 @@ document.querySelectorAll('.report-daily-project').forEach(select => {
             savedValue = select.value;
         } catch (error) {
             select.value = savedValue;
+            select.updateProjectLabel?.();
             alert(error.message || 'No se pudo guardar el proyecto.');
         } finally {
             select.disabled = false;
@@ -859,8 +896,8 @@ function initAttendanceMatrixDetail() {
         const ids = {entry_time:['matrixManualEntry'], exit_time:['matrixManualExit'], entry_location:['matrixManualEntryLocation'], exit_location:['matrixManualExitLocation'], exit_date:['matrixManualExitDay','matrixManualExitDate'], schedule:['matrixManualScheduleSelect'], project:['matrixManualProject']};
         [...(info?.fields || []), ...(daily?.fields || [])].forEach(field => (ids[field] || []).forEach(id => document.getElementById(id)?.closest('.attendance-mark-input, .attendance-manual-schedule')?.classList.add('manual-field-highlight')));
     };
-    const manualSnapshot = () => Array.from(document.querySelectorAll('#attendanceManualCorrectionForm input, #attendanceManualCorrectionForm select, #attendanceManualCorrectionForm textarea'))
-        .filter((control) => !['worker_id', 'mark_date'].includes(control.name) && control.id !== 'matrixDayType')
+    const manualSnapshot = () => Array.from(document.getElementById('attendanceManualCorrectionForm')?.elements || [])
+        .filter((control) => control.matches('input, select, textarea') && !['worker_id', 'mark_date'].includes(control.name) && control.id !== 'matrixDayType')
         .map((control) => [control.id || control.name, control.value, control.checked, control.disabled]);
     const fields = {
         date: document.getElementById('matrixDetailDate'),
@@ -1402,6 +1439,7 @@ function initAttendanceMatrixDetail() {
             laborRegimeForm.classList.toggle('d-none', cell.dataset.manualLock === 'today' && (!cell.dataset.exit || cell.dataset.exit === '-'));
             laborRegimeSelect.value = cell.dataset.laborRegime === '21x7' ? '21x7' : 'regular';
             laborRegimeReason.value = '';
+            [laborRegimeSelect, laborRegimeReason].forEach(input => input.closest('div')?.classList.toggle('manual-field-highlight', cell.dataset.regimeCorrected === '1'));
         }
         if (fields.adminMarkOpen) fields.adminMarkOpen._selectedCell = cell;
         if (manualForm) manualForm._viewedCell = viewedCell || cell;

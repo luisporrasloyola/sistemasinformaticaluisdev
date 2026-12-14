@@ -453,6 +453,17 @@ foreach ($dashboardSegmentPairs as $segmentWorkerId => $days) {
 }
 $dailyProjectOverrides = [];
 $manualFieldHighlights = [];
+$regimeCorrections = [];
+try {
+    foreach (array_chunk(array_keys($matrixRows), 400) as $ids) {
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $stmt = db()->prepare("SELECT DISTINCT worker_id, work_date FROM attendance_labor_regime_audit WHERE worker_id IN ($marks) AND work_date BETWEEN ? AND ?");
+        $stmt->execute([...$ids, $monthStart, $monthEnd]);
+        foreach ($stmt as $item) $regimeCorrections[(int) $item['worker_id']][(string) $item['work_date']] = true;
+    }
+} catch (PDOException $error) {
+    if ($error->getCode() !== '42S02') throw $error;
+}
 try {
     foreach (array_chunk(array_keys($matrixRows), 400) as $ids) {
         $marks = implode(',', array_fill(0, count($ids), '?'));
@@ -1046,6 +1057,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             data-entry-project-id="<?= (int) ($entry['project_id'] ?? 0) ?>"
                             data-daily-project-id="<?= e(array_key_exists($cellDate, $dailyProjectOverrides[(int) $worker['worker_id']] ?? []) ? (string) $dailyProjectOverrides[(int) $worker['worker_id']][$cellDate] : '') ?>"
                             data-field-highlights="<?= e(json_encode($manualFieldHighlights[(int) $worker['worker_id']][$cellDate] ?? null, JSON_UNESCAPED_UNICODE)) ?>"
+                            data-regime-corrected="<?= !empty($regimeCorrections[(int) $worker['worker_id']][$cellDate]) ? '1' : '0' ?>"
                             data-assignment-project-id="<?= (int) $worker['assignment_project_id'] ?>"
                             data-code="<?= e($attendanceCode ?: attendance_calendar_event_abbreviation($calendarEventType)) ?>"
                             data-base-code="<?= e($baseAttendanceCode) ?>"
@@ -1238,15 +1250,16 @@ document.addEventListener('DOMContentLoaded', () => {
                         </div>
                         <div class="attendance-manual-fields">
                             <div class="attendance-manual-schedule"><div class="attendance-exit-label"><label class="form-label" for="matrixManualScheduleSelect">Horario de la marcación</label><button class="btn btn-outline-primary btn-sm d-none" type="button" id="matrixPermitScheduleEdit"><i class="fa-solid fa-pen me-1"></i>Permitir editar</button></div><strong id="matrixManualSchedule">Sin horario registrado</strong><div class="d-none" id="matrixManualScheduleEditor"><select class="form-select select2-searchable" name="schedule_id" id="matrixManualScheduleSelect" data-placeholder="Buscar horario" data-no-results="No se encontraron horarios" required disabled><option value="">Seleccione un horario</option><?php foreach ($markedScheduleLabels as $scheduleId => $labels): ?><option value="<?= (int) $scheduleId ?>" <?= isset($activeScheduleIds[(int) $scheduleId]) ? '' : 'disabled' ?>><?= e($labels[0]) ?></option><?php endforeach; ?></select></div></div>
-                            <div class="attendance-mark-input"><label class="form-label" for="matrixManualEntry">Primera entrada</label><input class="form-control" type="time" name="entry_time" id="matrixManualEntry"></div>
+                            <div class="attendance-exit-date-fields">
                             <div class="attendance-mark-input"><label class="form-label" for="matrixManualExitDay">Día de la salida</label><select class="form-select" name="exit_day_offset" id="matrixManualExitDay"><option value="0">El mismo día de la entrada</option><option value="1">Al día siguiente de la entrada</option></select></div>
                             <div class="attendance-mark-input d-none" id="matrixManualExitDateWrap"><label class="form-label" for="matrixManualExitDate">Fecha real de salida</label><input class="form-control" type="date" id="matrixManualExitDate" name="exit_date" max="<?= e($today) ?>" disabled></div>
+                            </div>
+                            <div class="attendance-manual-location attendance-manual-project attendance-mark-input"><label class="form-label" for="matrixManualProject">Proyecto</label><select class="form-select select2-searchable" name="project_id" id="matrixManualProject" data-placeholder="Buscar proyecto" data-no-results="No se encontraron proyectos"><option value="">Sin proyecto</option><?php foreach ($correctionProjects as $project): ?><option value="<?= (int) $project['id'] ?>" <?= (int) $project['status'] === 1 ? '' : 'disabled' ?>><?= e($project['name']) ?></option><?php endforeach; ?></select></div>
+                            <div class="attendance-mark-input"><label class="form-label" for="matrixManualEntry">Primera entrada</label><input class="form-control" type="time" name="entry_time" id="matrixManualEntry"></div>
                             <div class="attendance-mark-input"><div class="attendance-exit-label"><label class="form-label" for="matrixManualExit">Última salida</label><button class="btn btn-outline-primary btn-sm d-none" type="button" id="matrixPermitExitEdit"><i class="fa-solid fa-pen me-1"></i>Permitir editar</button></div><input class="form-control" type="time" name="exit_time" id="matrixManualExit"><input type="hidden" name="allow_today_exit" id="matrixAllowTodayExit" value="0"></div>
                             <div class="attendance-manual-location attendance-mark-input"><label class="form-label" for="matrixManualEntryLocation">Lugar de marcación de entrada</label><select class="form-select select2-searchable" name="entry_location_id" id="matrixManualEntryLocation" data-placeholder="Buscar lugar de entrada" data-no-results="No se encontraron lugares"><option value="">Seleccione un lugar</option><?php foreach ($attendanceLocations as $location): ?><option value="<?= (int) $location['id'] ?>"><?= e($location['name']) ?></option><?php endforeach; ?></select></div>
                             <div class="attendance-manual-location attendance-mark-input"><label class="form-label" for="matrixManualExitLocation">Lugar de marcación de salida</label><select class="form-select select2-searchable" name="exit_location_id" id="matrixManualExitLocation" data-placeholder="Buscar lugar de salida" data-no-results="No se encontraron lugares"><option value="">Seleccione un lugar</option><?php foreach ($attendanceLocations as $location): ?><option value="<?= (int) $location['id'] ?>"><?= e($location['name']) ?></option><?php endforeach; ?></select></div>
-                            <div class="attendance-manual-location attendance-manual-project attendance-mark-input"><label class="form-label" for="matrixManualProject">Proyecto</label><select class="form-select select2-searchable" name="project_id" id="matrixManualProject" data-placeholder="Buscar proyecto" data-no-results="No se encontraron proyectos"><option value="">Sin proyecto</option><?php foreach ($correctionProjects as $project): ?><option value="<?= (int) $project['id'] ?>" <?= (int) $project['status'] === 1 ? '' : 'disabled' ?>><?= e($project['name']) ?></option><?php endforeach; ?></select></div>
                         </div>
-                        <div class="attendance-manual-reason mt-2"><label class="form-label" for="matrixManualReason">Observación</label><textarea class="form-control" name="reason" id="matrixManualReason" rows="2" maxlength="500" required placeholder="Ej.: El servidor no estuvo disponible durante el ingreso."></textarea></div>
                     </form>
                     <form id="attendanceLaborRegimeForm" class="attendance-labor-regime-form">
                         <div class="attendance-manual-heading"><span><i class="fa-solid fa-user-gear"></i></span><div><strong>Corregir régimen laboral</strong><small>Regular interrumpe el ciclo; 21×7 lo inicia o continúa. Las marcaciones se conservan.</small></div></div>
@@ -1254,6 +1267,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             <div><label class="form-label" for="matrixLaborRegime">Régimen</label><select class="form-select" id="matrixLaborRegime" name="regime"><option value="regular">Regular</option><option value="21x7">21×7</option></select></div>
                             <div><label class="form-label" for="matrixLaborReason">Motivo del cambio de régimen</label><input class="form-control" id="matrixLaborReason" name="reason" maxlength="500" placeholder="Solo si cambia el régimen"></div>
                         </div>
+                        <div class="attendance-manual-reason mt-2"><label class="form-label" for="matrixManualReason">Observación</label><textarea class="form-control" name="reason" id="matrixManualReason" form="attendanceManualCorrectionForm" rows="2" maxlength="500" required placeholder="Ej.: El servidor no estuvo disponible durante el ingreso."></textarea></div>
                         <div class="attendance-labor-regime-actions"><small><i class="fa-solid fa-lock"></i> Se guardarán solo los cambios realizados.</small><button class="btn btn-primary" type="submit"><i class="fa-solid fa-floppy-disk me-1"></i>Guardar cambios</button></div>
                     </form>
                     </div>

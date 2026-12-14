@@ -87,6 +87,21 @@ function attendance_report_trips_by_pair(array $trips, array $pairs): array
     return ['pairs' => $grouped, 'unmatched' => $unmatched];
 }
 
+/** Solo muestra una entrada cuando la llegada al destino mostrado está confirmada. */
+function attendance_report_trip_arrival_label(array $trip): string
+{
+    if (empty($trip['ended_at']) || ($trip['completion_type'] ?? '') === 'returned_without_arrival') return '';
+    if (!in_array((string)($trip['status'] ?? ''), ['finalizado', 'registrado'], true)) return '';
+    if (($trip['status'] ?? '') !== 'registrado') {
+        $first = (int)($trip['first_destination_location_id'] ?? 0);
+        $last = (int)($trip['last_location_id'] ?? 0);
+        if ($last && (!$first || $first !== $last)) return '';
+    }
+    $timestamp = strtotime((string)$trip['ended_at']);
+    if ($timestamp === false) return '';
+    return 'E: ' . date('H:i', $timestamp) . (date('Y-m-d', $timestamp) !== (string)($trip['trip_date'] ?? '') ? ' · ' . date('d/m/Y', $timestamp) : '');
+}
+
 function attendance_report_rest_justifications_available(): bool
 {
     static $available = null;
