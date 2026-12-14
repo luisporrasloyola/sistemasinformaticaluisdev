@@ -15,6 +15,8 @@ if ($id > 0) {
     $contacts = $stmt->fetchAll();
 }
 $companies = db()->query('SELECT id, name FROM companies WHERE status = 1 ORDER BY name')->fetchAll();
+$equipmentTypes = db()->query('SELECT nombre FROM maquinaria_tipos_equipo WHERE activo = 1 ORDER BY nombre')->fetchAll(PDO::FETCH_COLUMN);
+$currentEquipment = (string) ($machine['equipo'] ?? '');
 require __DIR__ . '/../../includes/header.php';
 ?>
 <div class="page-title">
@@ -29,8 +31,9 @@ require __DIR__ . '/../../includes/header.php';
             <h2 class="h5 mb-3">Información de la maquinaria</h2>
             <div class="row g-3">
                 <div class="col-md-6">
-                    <label class="form-label" for="maquinariaEquipo">Equipo</label>
-                    <input class="form-control" name="equipo" id="maquinariaEquipo" value="<?= e($machine['equipo'] ?? '') ?>" required maxlength="150">
+                    <div class="d-flex justify-content-between align-items-center mb-1"><label class="form-label mb-0" for="maquinariaEquipo">Equipo</label><div class="d-flex gap-1"><button class="btn btn-sm btn-outline-primary" type="button" id="addMachineType" title="Agregar equipo" aria-label="Agregar equipo"><i class="fa-solid fa-plus"></i></button><button class="btn btn-sm btn-outline-danger" type="button" id="deleteMachineType" title="Eliminar equipo del catálogo" aria-label="Eliminar equipo del catálogo"><i class="fa-solid fa-trash"></i></button></div></div>
+                    <select class="form-select" name="equipo" id="maquinariaEquipo" required><option value="">Seleccione un equipo</option><?php if ($currentEquipment !== '' && !in_array($currentEquipment, $equipmentTypes, true)): ?><option value="<?= e($currentEquipment) ?>" selected data-legacy="1"><?= e($currentEquipment) ?></option><?php endif; ?><?php foreach ($equipmentTypes as $equipmentType): ?><option value="<?= e($equipmentType) ?>" <?= $currentEquipment === $equipmentType ? 'selected' : '' ?>><?= e($equipmentType) ?></option><?php endforeach; ?></select>
+                    <div class="invalid-feedback">Seleccione un equipo.</div>
                 </div>
                 <div class="col-md-6">
                     <label class="form-label" for="maquinariaCapacidad">Capacidad</label>

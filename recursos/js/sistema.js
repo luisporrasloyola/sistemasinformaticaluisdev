@@ -4909,6 +4909,42 @@ function initMaquinariaDatos() {
         }
     });
     initMachineCompanyQuickActions();
+    const equipmentSelect = document.getElementById('maquinariaEquipo');
+    const currentEquipment = equipmentSelect?.value || '';
+    const equipmentRequest = async (action, name) => {
+        const body = new FormData();
+        body.append('csrf_token', csrf);
+        body.append('action', action);
+        body.append('name', name);
+        const response = await fetch(`${BASE_URL}/servicios/maquinaria_tipos_equipo.php`, {method: 'POST', body});
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.message || 'No se pudo actualizar el catálogo.');
+        return data;
+    };
+    document.getElementById('addMachineType')?.addEventListener('click', async () => {
+        const result = await Swal.fire({title: 'Agregar equipo', input: 'text', inputLabel: 'Nombre del equipo', inputAttributes: {maxlength: '150'}, showCancelButton: true, confirmButtonText: 'Agregar', cancelButtonText: 'Cancelar', inputValidator: value => value.trim() ? undefined : 'Ingrese el nombre del equipo.'});
+        if (!result.isConfirmed) return;
+        try {
+            const data = await equipmentRequest('add', result.value.trim());
+            let option = Array.from(equipmentSelect.options).find(item => item.value === data.name);
+            if (!option) { option = new Option(data.name, data.name); equipmentSelect.add(option); }
+            delete option.dataset.legacy;
+            equipmentSelect.value = data.name;
+            equipmentSelect.dispatchEvent(new Event('change', {bubbles: true}));
+        } catch (error) { Swal.fire('Atención', error.message, 'warning'); }
+    });
+    document.getElementById('deleteMachineType')?.addEventListener('click', async () => {
+        const option = equipmentSelect?.selectedOptions[0];
+        if (!option || !option.value || option.dataset.legacy) { Swal.fire('Atención', 'Seleccione un equipo agregado al catálogo.', 'info'); return; }
+        const result = await Swal.fire({title: '¿Eliminar equipo?', text: `Se quitará «${option.textContent}» del catálogo. Las maquinarias existentes conservarán su equipo.`, icon: 'warning', showCancelButton: true, confirmButtonText: 'Eliminar', cancelButtonText: 'Cancelar', confirmButtonColor: '#d33'});
+        if (!result.isConfirmed) return;
+        try {
+            await equipmentRequest('delete', option.value);
+            if (option.value === currentEquipment) option.dataset.legacy = '1';
+            else { option.remove(); equipmentSelect.value = ''; }
+            equipmentSelect.dispatchEvent(new Event('change', {bubbles: true}));
+        } catch (error) { Swal.fire('Atención', error.message, 'warning'); }
+    });
 }
 
 function setMachineCompanyValue(value) {
