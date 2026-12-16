@@ -20,7 +20,6 @@ try {
     $stmt->execute([(int)$markId,(int)$worker]); $mark = $stmt->fetch();
     if (!$mark || !in_array($mark['mark_type'], ['entrada','salida'], true)) throw new DomainException('No se encontró la marcación.');
     $newStamp = $date . ' ' . $time . ':00';
-    if ($newStamp > date('Y-m-d H:i:s')) throw new DomainException('La hora no puede ser futura.');
     $pairStmt = $pdo->prepare('SELECT s.work_date,s.entry_mark_id,s.exit_mark_id,e.marked_at AS entry_at,x.marked_at AS exit_at FROM attendance_work_segments s JOIN attendance_marks e ON e.id=s.entry_mark_id LEFT JOIN attendance_marks x ON x.id=s.exit_mark_id WHERE s.worker_id=? AND (s.entry_mark_id=? OR s.exit_mark_id=?) LIMIT 1 FOR UPDATE');
     $pairStmt->execute([(int)$worker,(int)$markId,(int)$markId]); $pair = $pairStmt->fetch();
     $originalDate = substr((string)$mark['marked_at'], 0, 10);

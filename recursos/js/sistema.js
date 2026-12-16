@@ -111,6 +111,48 @@ document.querySelectorAll('.attendance-daily-grid .report-daily-project, .attend
     }
 });
 
+// Presenta primero las llegadas confirmadas del recorrido, dentro de su tramo.
+document.querySelectorAll('.attendance-daily-grid tbody tr').forEach(row => {
+    const places = row.querySelectorAll('.report-segment-location.is-entry .report-pair-location');
+    const entries = row.querySelectorAll('.report-segment-time.is-entry .report-pair-mark');
+    if (places.length !== entries.length) return;
+    places.forEach((place, index) => {
+        const movements = Array.from(place.querySelectorAll(':scope > .report-route-step'))
+            .map(step => {
+                const label = step.querySelector('.report-route-arrival');
+                const match = label?.textContent.trim().match(/^E:\s*(\d{2}:\d{2})(?:\s*·\s*(\d{2})\/(\d{2})\/(\d{4}))?$/);
+                if (!match) return null;
+                if (match[2] && `${match[4]}-${match[3]}-${match[2]}` !== row.dataset.editDate) return null;
+                return {step, label, time: match[1]};
+            }).filter(Boolean).reverse();
+        if (!movements.length) return;
+        const entry = entries[index];
+        const original = document.createElement('span');
+        original.className = 'report-original-entry';
+        original.append(...Array.from(entry.childNodes));
+        entry.classList.add('has-route-entries');
+        movements.forEach(({step, label, time}, movementIndex) => {
+            step.style.order = String(movementIndex - movements.length);
+            label.remove();
+            const timeLabel = document.createElement('span');
+            timeLabel.className = 'report-route-entry-time';
+            const routeButton = step.querySelector('.report-route-edit');
+            if (routeButton) {
+                const editTime = document.createElement('button');
+                editTime.type = 'button';
+                editTime.className = 'report-correct-boundary-exit report-route-time-edit';
+                editTime.textContent = time;
+                editTime.setAttribute('aria-label', `Editar entrada del cambio de lugar: ${time}`);
+                ['id', 'kind', 'workerId', 'workDate'].forEach(key => { editTime.dataset[key] = routeButton.dataset[key]; });
+                timeLabel.append(editTime);
+            } else timeLabel.textContent = time;
+            timeLabel.title = 'Entrada registrada al cambiar de lugar';
+            entry.append(timeLabel);
+        });
+        entry.append(original);
+    });
+});
+
 // Sincroniza la altura de cada tramo entre las cinco columnas del reporte.
 (() => {
     const table = document.querySelector('.attendance-daily-grid');
@@ -129,9 +171,20 @@ document.querySelectorAll('.attendance-daily-grid .report-daily-project, .attend
             const projects = row.querySelectorAll('.report-design-project .report-pair-project');
             if (projects.length) groups.push(projects);
             const count = groups[0].length;
-            if (count < 2 || groups.some(group => group.length !== count)) return;
+            if (count < 1 || groups.some(group => group.length !== count)) return;
             groups.forEach(group => group.forEach(item => { item.style.height = ''; }));
             for (let i = 0; i < count; i++) {
+                const steps = groups[0][i].querySelectorAll(':scope > .report-route-step');
+                const times = groups[2][i].querySelectorAll(':scope > .report-route-entry-time');
+                if (steps.length && steps.length === times.length) {
+                    const orderedSteps = Array.from(steps).sort((a, b) => Number(a.style.order) - Number(b.style.order));
+                    orderedSteps.forEach((step, n) => { step.style.minHeight = ''; times[n].style.minHeight = ''; });
+                    orderedSteps.forEach((step, n) => {
+                        const height = Math.ceil(Math.max(step.getBoundingClientRect().height, times[n].getBoundingClientRect().height));
+                        step.style.minHeight = `${height}px`;
+                        times[n].style.minHeight = `${height}px`;
+                    });
+                }
                 const height = Math.ceil(Math.max(...groups.map(group => group[i].getBoundingClientRect().height)));
                 groups.forEach(group => { group[i].style.height = `${height}px`; });
             }
@@ -143,7 +196,7 @@ document.querySelectorAll('.attendance-daily-grid .report-daily-project, .attend
     schedule();
 })();
 
-document.querySelectorAll('.report-correct-boundary-exit').forEach(button => {
+document.querySelectorAll('.report-correct-boundary-exit:not(.report-route-time-edit)').forEach(button => {
     button.addEventListener('click', async () => {
         const date = button.dataset.workDate.split('-').reverse().join('/');
         let time;
@@ -251,6 +304,33 @@ document.querySelectorAll('.report-edit-mark-time').forEach(input => {
         }
         input.value = time;
         await saveTime();
+    });
+});
+
+document.querySelectorAll('.report-route-time-edit').forEach(button => {
+    button.addEventListener('click', async () => {
+        const date = button.dataset.workDate.split('-').reverse().join('/');
+        const result = await Swal.fire({
+            title:'Editar entrada del recorrido', text:`Ingrese la hora del ${date} (HH:MM).`,
+            input:'text', inputValue:button.textContent.trim(),
+            inputAttributes:{placeholder:'HH:MM',inputmode:'numeric',maxlength:'5','aria-label':'Hora de entrada'},
+            showCancelButton:true, confirmButtonText:'Guardar', cancelButtonText:'Cancelar',
+            confirmButtonColor:'#286b35', cancelButtonColor:'#b4ecb5',
+            customClass:{popup:'report-exit-dialog',cancelButton:'report-exit-dialog-cancel'},
+            inputValidator:value => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value.trim()) ? undefined : 'Ingrese una hora válida, por ejemplo 18:30.'
+        });
+        if (!result.isConfirmed || result.value.trim() === button.textContent.trim()) return;
+        const body = new FormData();
+        body.append('csrf_token',csrf); body.append('worker_id',button.dataset.workerId);
+        body.append('work_date',button.dataset.workDate); body.append('id',button.dataset.id);
+        body.append('kind',button.dataset.kind); body.append('time',result.value.trim());
+        button.disabled = true;
+        try {
+            const response = await fetch(`${BASE_URL}/servicios/control_personal/guardar_hora_recorrido_reporte.php`,{method:'POST',body});
+            const data = await response.json();
+            if (!response.ok || !data.ok) throw new Error(data.message || 'No se pudo guardar la hora.');
+            window.location.reload();
+        } catch (error) { await Swal.fire('Atención',error.message || 'No se pudo guardar la hora.','warning'); button.disabled = false; }
     });
 });
 
