@@ -172,18 +172,17 @@ try {
         VALUES ('2026-11-25','2026-11-25','holiday',?,'worker',NULL,?,1)")
         ->execute([$token,$worker]);
     $holiday = $rowsFor(attendance_report_build('2026-11-25','2026-11-25',$worker));
-    $check($holiday['2026-11-25']['holiday_overtime_minutes']===1020
-        && $holiday['2026-11-25']['accumulation_overtime_minutes']===0,
-        'El feriado conserva su crédito especial y no añade acumulación ordinaria.');
+    $check($holiday['2026-11-25']['holiday_overtime_minutes']===0
+        && $holiday['2026-11-25']['overtime_minutes'] === $holiday['2026-11-25']['early_overtime_minutes'] + $holiday['2026-11-25']['exit_overtime_minutes'],
+        'El feriado solo suma las extras de las marcaciones.');
     $pdo->prepare("INSERT INTO attendance_calendar_days
         (calendar_date,end_date,event_type,name,scope_type,company_id,worker_id,status)
         VALUES ('2026-11-27','2026-11-27','holiday',?,'worker',NULL,?,1)")
         ->execute([$token,$worker]);
     $holidaySpill = $rowsFor(attendance_report_build('2026-11-27','2026-11-27',$worker));
     $check($holidaySpill['2026-11-27']['worked_minutes']===420
-        && !empty($holidaySpill['2026-11-27']['holiday_cross_date_review'])
         && $holidaySpill['2026-11-27']['holiday_overtime_minutes']===0,
-        'El feriado nocturno cruzado se señala para revisión sin inventar crédito.');
+        'El feriado nocturno conserva el tiempo por fecha sin añadir crédito programado.');
     $pdo->prepare('DELETE FROM attendance_calendar_days WHERE worker_id=? AND name=?')->execute([$worker,$token]);
     attendance_labor_regime_correct($pdo,$worker,'2026-11-25','21x7','Prueba ficticia de fase 5',null);
     $cycle = $rowsFor(attendance_report_build('2026-11-25','2026-11-25',$worker));

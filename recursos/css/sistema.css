@@ -7815,6 +7815,17 @@ input[type="checkbox"]:active {
     border-color: #8b5cf6 !important;
     color: #4c1d95 !important;
 }
+#markSegmentExitBtn {
+    background-color: #fff1d6;
+    border-color: #e6a53b;
+    color: #783b08;
+}
+#markSegmentExitBtn:not(:disabled):hover,
+#markSegmentExitBtn:focus-visible {
+    background-color: #ffe3ad;
+    border-color: #b86c13;
+    color: #632d07;
+}
 
 .attendance-movement-photo { display:inline-flex; align-items:center; justify-content:center; }
 .attendance-movement-photo img { width:42px; height:42px; object-fit:cover; border:2px solid #22a06b; border-radius:8px; box-shadow:0 3px 8px rgba(15,23,42,.16); transition:transform .18s ease,box-shadow .18s ease; }

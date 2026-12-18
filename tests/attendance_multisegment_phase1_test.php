@@ -154,9 +154,11 @@ $restBook = attendance_report_hours_ledger([
     ['date' => '2026-11-28', 'calendar_type' => 'rest', 'rest_kind' => 'hours'],
 ], '2026-11', '2026-11', 0, '2026-11-30');
 phase1_check($restBook['2026-11']['redeemed_minutes'] === 360, 'Saturday redemption baseline changed.');
-$holiday = attendance_holiday_apply_multiplier(570, 570, 30, 16, true, true);
-phase1_check($holiday['worked_minutes'] === 570 && $holiday['holiday_overtime_minutes'] === 1020, 'Holiday baseline changed.');
+$holiday = attendance_holiday_apply_multiplier(570, 30, 16, true);
+phase1_check($holiday['worked_minutes'] === 570, 'Holiday must preserve hours actually worked.');
 phase1_check($holiday['early_overtime_minutes'] === 60 && $holiday['exit_overtime_minutes'] === 32, 'Holiday components changed.');
+$holidayExample = attendance_holiday_apply_multiplier(1380, 0, 1020, true);
+phase1_check($holidayExample['early_overtime_minutes'] + $holidayExample['exit_overtime_minutes'] === 2040, 'Holiday must credit only the 34 overtime hours from the record.');
 
 // R1 cerrada: ventanas ficticias, sin imponer horas globales a horarios reales.
 $clientBreaks = [

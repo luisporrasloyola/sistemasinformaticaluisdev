@@ -111,9 +111,6 @@ foreach ($rows as $row) {
     }
     if (count($row['mark_pairs'] ?? []) > 1) $values[11] .= "\nHoras de esta fecha · " . count($row['mark_pairs']) . ' tramos';
     if (!empty($row['hour_adjustment_applied'])) $values[11] .= "\nAjuste +1 h";
-    if (!empty($row['holiday_cross_date_review'])) {
-        $values[11] .= "\nRevisar crédito de feriado nocturno";
-    }
     $values = array_merge(array_slice($values, 0, 9), [$timeLabel, $values[11], $values[10], $values[9], $values[12], $values[13]]);
     $cells = [];
     foreach ($values as $index => $value) $cells[] = xlsx_cell($index + 1, $excelRow, $value, $index === 13 ? $stateStyle : 9);

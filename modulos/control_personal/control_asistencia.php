@@ -60,6 +60,7 @@ require __DIR__ . '/../../includes/header.php';
                 <button class="btn btn-success" type="button" id="markEntryBtn" disabled><i class="fa-solid fa-circle-check me-2"></i>Registrar marcación</button>
                 <button class="btn btn-outline-primary d-none" type="button" id="markChangeSelectionBtn"><i class="fa-solid fa-pen-to-square me-2"></i>Cambiar lugar / cliente</button>
                 <button class="btn btn-primary" type="button" id="markExitBtn" disabled><i class="fa-solid fa-right-from-bracket me-2"></i>Marcar salida</button>
+                <button class="btn d-none" type="button" id="markSegmentExitBtn" disabled><i class="fa-solid fa-clock me-2"></i>Marcar salida del tramo</button>
             </div>
             <div class="form-text mt-3" id="markPermissionHelp">Seleccione lugar, horario y cliente para registrar su asistencia.</div>
         </div>

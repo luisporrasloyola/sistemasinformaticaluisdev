@@ -118,6 +118,37 @@ try {
     $legacyExit = $mark('2026-12-04 01:00:00', 'exit', $placeA);
     $check($legacyExit['entry_mark_id'] === $legacyOvernight['open_entry_mark_id'],
         'El reingreso nocturno histórico debe poder cerrarse sin alterar la primera salida.');
+
+    $previousEntry = $mark('2026-12-07 19:00:00', 'entry', $placeA);
+    $sameDay = $at('2026-12-07 19:10:00');
+    $sameDayState = attendance_quick_state($pdo, $worker, $sameDay);
+    $check(!$sameDayState['can_close_previous_segment'], 'El botón adicional no corresponde a un tramo iniciado hoy.');
+    $sameDayExit = $input($sameDayState, 'exit', $placeA) + [
+        'segment_exit_date' => '2026-12-07', 'segment_exit_time' => '19:05',
+    ];
+    $reject(static fn() => attendance_quick_save($pdo, $sameDayExit, $sameDay, $photoWriter, null),
+        'El servidor debe rechazar la hora editable en un tramo del mismo día.');
+
+    $mark('2026-12-08 06:00:00', 'movement', $placeB);
+    $nextDay = $at('2026-12-08 08:00:00');
+    $previousState = attendance_quick_state($pdo, $worker, $nextDay);
+    $check($previousState['can_close_previous_segment'], 'Una entrada pendiente de ayer habilita el cierre con hora editable.');
+    $exitInput = $input($previousState, 'exit', $placeB) + ['segment_exit_date' => '2026-12-08'];
+    foreach (['05:59', '06:00', '08:01', '24:00'] as $invalidTime) {
+        $reject(static fn() => attendance_quick_save($pdo, $exitInput + ['segment_exit_time' => $invalidTime], $nextDay, $photoWriter, null),
+            'Debe rechazarse una salida inválida o fuera de la secuencia.');
+    }
+    $editableExit = attendance_quick_save($pdo, $exitInput + ['segment_exit_time' => '07:15'], $nextDay, $photoWriter, null);
+    $exitRow = $pdo->prepare('SELECT mark_date, marked_at FROM attendance_marks WHERE id=?');
+    $exitRow->execute([$editableExit['mark_id']]);
+    $savedExit = $exitRow->fetch();
+    $check($editableExit['entry_mark_id'] === $previousEntry['entry_mark_id']
+        && $savedExit['mark_date'] === '2026-12-07' && $savedExit['marked_at'] === '2026-12-08 07:15:00',
+        'La hora elegida debe cerrar el tramo original con fecha real del día siguiente.');
+    $afterExit = attendance_quick_state($pdo, $worker, $nextDay);
+    $check(!$afterExit['has_open_segment'] && !$afterExit['can_close_previous_segment'], 'Al cerrar, la pantalla vuelve al estado de nueva entrada.');
+    $newEntry = $mark('2026-12-08 08:01:00', 'entry', $placeB);
+    $check($newEntry['entry_mark_id'] !== $previousEntry['entry_mark_id'], 'Registrar marcación abre un tramo independiente.');
 } finally {
     $pdo->rollBack();
 }

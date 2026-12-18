@@ -33,12 +33,11 @@ function attendance_holiday_double_disabled_between(string $from, string $to, ar
     return $disabled;
 }
 
-/** Separa la marcación real del crédito extraordinario por feriado. */
-function attendance_holiday_apply_multiplier(int $actualWorked, int $scheduled, int $earlyExtra, int $exitExtra, bool $enabled, bool $completed): array
+/** El multiplicador del feriado se aplica a las extras de las marcaciones de la fecha. */
+function attendance_holiday_apply_multiplier(int $actualWorked, int $earlyExtra, int $exitExtra, bool $enabled): array
 {
     return [
         'worked_minutes' => max(0, $actualWorked),
-        'holiday_overtime_minutes' => $enabled && $completed ? max(0, $scheduled - 60) * 2 : 0,
         'early_overtime_minutes' => max(0, $earlyExtra) * ($enabled ? 2 : 1),
         'exit_overtime_minutes' => max(0, $exitExtra) * ($enabled ? 2 : 1),
     ];

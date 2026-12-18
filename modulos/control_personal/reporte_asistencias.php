@@ -75,9 +75,6 @@ $dailyProjectOptions = $canEditDailyProject ? db()->query('SELECT id, name FROM 
 $dailyLocationOptions = $canEditDailyProject ? db()->query('SELECT id, name FROM attendance_locations WHERE status = 1 ORDER BY name')->fetchAll() : [];
 $assignment = $report['assignment'] ?? null;
 $summary = $report['summary'] ?? [];
-$holidayCrossDateDates = array_values(array_unique(array_column(array_filter(
-    $report['individual_rows'] ?? [], static fn(array $row): bool => !empty($row['holiday_cross_date_review'])
-), 'date')));
 $monthlyDays = $report['monthly_day_summary'][$month] ?? [];
 $hoursBook = $worker ? attendance_report_build_hours_ledger($workerId, $month, $report['daily_classification']) : null;
 $monthlyHours = $hoursBook['current'] ?? [];
@@ -205,9 +202,6 @@ require __DIR__ . '/../../includes/header.php';
         </div>
     <?php endif; ?>
 </div>
-<?php if ($holidayCrossDateDates): ?>
-    <div class="alert alert-warning" role="status">Hay <?= count($holidayCrossDateDates) ?> feriado(s) con trabajo nocturno iniciado el día anterior. Las horas trabajadas están repartidas por fecha, pero el crédito especial por feriado requiere revisión: la regla histórica lo vincula a marcaciones del mismo día.</div>
-<?php endif; ?>
 
 <form class="dashboard-filters attendance-report-filters attendance-report-filters-simple" method="get">
     <div class="row g-3 align-items-end">
@@ -432,7 +426,6 @@ document.addEventListener('DOMContentLoaded', () => {
                     <td class="attendance-time-cell report-worked-cell">
                         <?php $hasWorkedTotal = ($row['entry'] !== '-' && $row['exit'] !== '-') || !empty($row['segment_worked']) || !empty($row['holiday_schedule_credit']); ?>
                         <?php if ($hasWorkedTotal): ?><strong class="report-worked-total"><?= e(attendance_report_minutes_label((int) $row['worked_minutes'])) ?></strong><?php else: ?>-<?php endif; ?>
-                        <?php if (!empty($row['holiday_cross_date_review'])): ?><small class="d-block text-warning-emphasis">Revisar crédito de feriado nocturno</small><?php endif; ?>
                         <?php if (!empty($row['lunch_deduction_minutes'])): ?><small class="report-worked-break<?= !empty($row['hour_adjustment_applied']) ? ' is-offset' : '' ?>">− <?= e(attendance_report_minutes_label((int) $row['lunch_deduction_minutes'])) ?> (break)</small><?php endif; ?>
                         <?php if ($canAdjustWorked && (((int) ($row['base_worked_minutes'] ?? 0) > 0 && (($row['entry'] !== '-' && $row['exit'] !== '-') || !empty($row['segment_worked']))) || !empty($row['hour_adjustment_selected']))): ?>
                         <label class="report-worked-hour-control" title="Agregar una hora a las horas trabajadas de esta fecha"><input type="checkbox" class="form-check-input hour-adjustment-day" value="<?= e((string) $row['date']) ?>" data-saved="<?= !empty($row['hour_adjustment_selected']) ? '1' : '0' ?>" <?= !empty($row['hour_adjustment_selected']) ? 'checked' : '' ?> aria-label="Agregar una hora al <?= e(date('d/m/Y', strtotime((string) $row['date']))) ?>"><span>+1</span></label>

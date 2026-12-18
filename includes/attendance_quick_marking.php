@@ -34,7 +34,7 @@ function attendance_quick_state(PDO $pdo, int $workerId, DateTimeImmutable $now)
         FROM attendance_marks WHERE worker_id=? AND mark_date=? ORDER BY marked_at,id');
     $read->execute([$workerId, $workDate]);
     $marks = $read->fetchAll(PDO::FETCH_ASSOC);
-    $plan = attendance_segments_plan_legacy($marks);
+    $plan = attendance_segments_ignore_linked_location_repetitions($pdo, attendance_segments_plan_legacy($marks));
     $lastSegment = $plan['segments'] ? $plan['segments'][array_key_last($plan['segments'])] : null;
     $open = $lastSegment && $lastSegment['exit_mark_id'] === null ? $lastSegment : null;
     // Una corrección administrativa puede haber cerrado el tramo sin vínculos aún.
@@ -42,7 +42,7 @@ function attendance_quick_state(PDO $pdo, int $workerId, DateTimeImmutable $now)
         $read->execute([$workerId, $today]);
         $marks = $read->fetchAll(PDO::FETCH_ASSOC);
         $workDate = $today;
-        $plan = attendance_segments_plan_legacy($marks);
+        $plan = attendance_segments_ignore_linked_location_repetitions($pdo, attendance_segments_plan_legacy($marks));
         $lastSegment = $plan['segments'] ? $plan['segments'][array_key_last($plan['segments'])] : null;
         $open = $lastSegment && $lastSegment['exit_mark_id'] === null ? $lastSegment : null;
     }
@@ -52,7 +52,9 @@ function attendance_quick_state(PDO $pdo, int $workerId, DateTimeImmutable $now)
     $latest = $marks ? $marks[array_key_last($marks)] : null;
     return ['marks' => $marks, 'work_date' => $workDate, 'open_segment' => $open,
         'open_entry_mark_id' => $open['entry_mark_id'] ?? null,
-        'has_open_segment' => $open !== null, 'completed_segments' => count(array_filter($plan['segments'], static fn(array $s): bool => $s['exit_mark_id'] !== null)),
+        'has_open_segment' => $open !== null,
+        'can_close_previous_segment' => $open !== null && $workDate < $today && !$plan['issues'],
+        'completed_segments' => count(array_filter($plan['segments'], static fn(array $s): bool => $s['exit_mark_id'] !== null)),
         'has_entry' => (bool) $plan['segments'], 'has_exit' => (bool) ($lastSegment && $lastSegment['exit_mark_id'] !== null),
         'last_mark' => $latest, 'issues' => $plan['issues'],
         'state_token' => hash('sha256', json_encode([$workerId, $lastId, $workDate, $marks], JSON_THROW_ON_ERROR))];
@@ -96,6 +98,25 @@ function attendance_quick_save(PDO $pdo, array $input, DateTimeImmutable $now, c
         if ($kind !== 'entry' && (!$open || (int) ($input['entry_mark_id'] ?? 0) !== $open['entry_mark_id'])) throw new DomainException('No hay un tramo abierto que corresponda a esta marcación.');
         $workDate = $open ? $state['work_date'] : $now->format('Y-m-d');
         $last = $state['last_mark'];
+        $markedAt = $now;
+        if (array_key_exists('segment_exit_time', $input)) {
+            if ($kind !== 'exit' || !$state['can_close_previous_segment']) {
+                throw new DomainException('Solo puede indicar la hora de salida de un tramo abierto de una fecha anterior.');
+            }
+            $exitTime = $input['segment_exit_time'];
+            $today = $now->format('Y-m-d');
+            if (($input['segment_exit_date'] ?? null) !== $today) {
+                throw new DomainException('La fecha cambió. Vuelva a abrir el formulario de salida.');
+            }
+            if (!is_string($exitTime) || !preg_match('/^(?:[01]\d|2[0-3]):[0-5]\d$/D', $exitTime)) {
+                throw new DomainException('Ingrese una hora válida en formato HH:MM.');
+            }
+            $markedAt = new DateTimeImmutable($today . ' ' . $exitTime . ':00', $now->getTimezone());
+            if ($markedAt > $now) throw new DomainException('La hora de salida no puede ser futura.');
+            if ($markedAt->format('Y-m-d H:i:s') <= $last['marked_at']) {
+                throw new DomainException('La salida debe ser posterior a la última marcación del tramo.');
+            }
+        }
         if ($open && $kind === 'movement' && (int) $last['location_id'] === $locationId) throw new DomainException('Ya se encuentra en este lugar. Seleccione un lugar diferente.');
         if ($open && $kind === 'exit' && ((int) $last['location_id'] !== $locationId || (int) $last['schedule_id'] !== $scheduleId
             || (int) $last['project_id'] !== $projectId)) throw new DomainException('Para marcar salida conserve el lugar, horario y cliente actuales del tramo.');
@@ -133,7 +154,7 @@ function attendance_quick_save(PDO $pdo, array $input, DateTimeImmutable $now, c
                 $exitTime = $scheduleDay['exit_time'] ?? $scheduleDay['exit_start'];
                 $limit = new DateTimeImmutable($workDate . ' ' . $exitTime, $now->getTimezone());
                 if ($exitTime <= ($scheduleDay['entry_time'] ?? $scheduleDay['entry_start'])) $limit = $limit->modify('+1 day');
-                $status = $now >= $limit ? 'salida_valida' : 'salida_anticipada';
+                $status = $markedAt >= $limit ? 'salida_valida' : 'salida_anticipada';
             }
         }
         // Reconstruir solo el día pertinente antes de agregar una nueva marca.
@@ -166,7 +187,7 @@ function attendance_quick_save(PDO $pdo, array $input, DateTimeImmutable $now, c
         $insert = $pdo->prepare("INSERT INTO attendance_marks(assignment_id,worker_id,location_id,schedule_id,project_id,mark_type,mark_date,mark_time,marked_at,
             latitude,longitude,accuracy_meters,address,distance_meters,within_radius,schedule_status,location_status,final_status,photo_path,observations)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,'dentro_del_radio',?,?,?)");
-        $insert->execute([$assignmentId, $workerId, $locationId, $scheduleId, $projectId, $type, $workDate, $now->format('H:i:s'), $now->format('Y-m-d H:i:s'),
+        $insert->execute([$assignmentId, $workerId, $locationId, $scheduleId, $projectId, $type, $workDate, $markedAt->format('H:i:s'), $markedAt->format('Y-m-d H:i:s'),
             $latitude, $longitude, $accuracy, trim((string) ($input['address'] ?? '')) ?: null, round($distance, 2), $status, $status, $photo, trim((string) ($input['observations'] ?? '')) ?: null]);
         $markId = (int) $pdo->lastInsertId();
         $entryId = attendance_segments_attach($pdo, $markId, $kind, $open['entry_mark_id'] ?? null);

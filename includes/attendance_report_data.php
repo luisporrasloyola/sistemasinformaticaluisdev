@@ -469,7 +469,6 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
     $segmentPairsByDay = [];
     $segmentAssignments = [];
     $segmentScheduleDays = [];
-    $segmentCarryDates = [];
     if ($workers && (int) db()->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='attendance_work_segments'")->fetchColumn()) {
         $segmentRecords = attendance_segment_records_for_period(db(), array_column($workers, 'id'), $dateFrom, $dateTo);
         $segmentTotals = attendance_segment_daily_totals($segmentRecords, $scheduleDaysBySchedule);
@@ -481,9 +480,6 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
             $cursor = (string) $record['entry_at'];
             $lastDate = date('Y-m-d', strtotime((string) $record['exit_at']) - 1);
             for ($date = substr($cursor, 0, 10); $date <= $lastDate; $date = (new DateTimeImmutable($date))->modify('+1 day')->format('Y-m-d')) {
-                if ($date > (string) $record['work_date']) {
-                    $segmentCarryDates[(int) $record['worker_id']][$date] = true;
-                }
                 $segmentAssignments[(int) $record['worker_id']][$date] = (int) $record['assignment_id'];
                 $segmentScheduleDays[(int) $record['worker_id']][$date] =
                     $scheduleDaysBySchedule[(int) $record['schedule_id']][(int) (new DateTimeImmutable((string) $record['work_date']))->format('N')] ?? null;
@@ -905,11 +901,9 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
             }
             if ($eventType === 'holiday' && $entry && $scheduleDay) {
                 $holidayMinutes = attendance_holiday_apply_multiplier(
-                    $workedMinutes, $scheduledMinutes, $earlyOvertimeMinutes, $exitOvertimeMinutes,
-                    $holidayDoubleEnabled, (bool) $exit
+                    $workedMinutes, $earlyOvertimeMinutes, $exitOvertimeMinutes, $holidayDoubleEnabled
                 );
                 $workedMinutes = $holidayMinutes['worked_minutes'];
-                $holidayOvertimeMinutes = $holidayMinutes['holiday_overtime_minutes'];
                 $earlyOvertimeMinutes = $holidayMinutes['early_overtime_minutes'];
                 $exitOvertimeMinutes = $holidayMinutes['exit_overtime_minutes'];
                 $overtimeMinutes = $holidayOvertimeMinutes + $earlyOvertimeMinutes + $exitOvertimeMinutes;
@@ -1061,8 +1055,6 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 'calendar_event_id' => (int) ($calendarEvent['id'] ?? 0),
                 'calendar_event_type' => $eventType,
                 'holiday_double_enabled' => $holidayDoubleEnabled,
-                'holiday_cross_date_review' => $eventType === 'holiday' && $activeSegmentDay
-                    && !empty($segmentCarryDates[$id][$date]),
                 'holiday_double_applied' => $holidayDoubleEnabled && (bool) $scheduleDay
                     && ((bool) $entry || $holidayScheduleCredit),
                 'calendar_event_name' => (string) ($calendarEvent['name'] ?? ''),

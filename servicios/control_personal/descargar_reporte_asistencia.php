@@ -108,7 +108,6 @@ foreach ($rows as $row) {
             . ' / S: ' . $h(attendance_report_minutes_label((int) $row['exit_overtime_minutes'])) . '</span>'
         : '-';
     $workedCell = ($row['entry'] !== '-' && $row['exit'] !== '-') || !empty($row['segment_worked']) ? '<span class="worked-pill">' . $h(attendance_report_minutes_label((int) $row['worked_minutes'])) . '</span>' : '-';
-    if (!empty($row['holiday_cross_date_review'])) $workedCell .= '<br><span class="muted">Revisar crédito de feriado nocturno</span>';
     if (!empty($row['lunch_deduction_minutes'])) $workedCell .= '<br><span class="break-label' . (!empty($row['hour_adjustment_applied']) ? ' offset' : '') . '">− ' . $h(attendance_report_minutes_label((int) $row['lunch_deduction_minutes'])) . ' (break)</span>';
     if (!empty($row['hour_adjustment_applied'])) $workedCell .= '<br><span class="adjustment-pill">+1</span>';
     $timeCell = isset($row['elapsed_minutes']) ? $h(attendance_report_minutes_label((int) $row['elapsed_minutes'])) : '-';

@@ -61,6 +61,29 @@ function attendance_segments_plan_legacy(array $marks): array
     return ['segments' => $segments, 'issues' => $issues];
 }
 
+/** Un movimiento ya vinculado conserva su identidad aunque se haya corregido su lugar. */
+function attendance_segments_ignore_linked_location_repetitions(PDO $pdo, array $plan): array
+{
+    $candidates = [];
+    foreach ($plan['segments'] as $segment) {
+        foreach ($segment['marks'] as $mark) {
+            if ($mark['event_kind'] === 'movement') $candidates[(int)$mark['mark_id']] = (int)$segment['entry_mark_id'];
+        }
+    }
+    $repeated = array_filter($plan['issues'], static fn(array $issue): bool => $issue['code'] === 'repeated_entry_same_location' && isset($candidates[(int)$issue['mark_id']]));
+    if (!$repeated) return $plan;
+    $ids = array_map(static fn(array $issue): int => (int)$issue['mark_id'], $repeated);
+    $stmt = $pdo->prepare('SELECT mark_id,entry_mark_id FROM attendance_work_segment_marks WHERE event_kind=\'movement\' AND mark_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')');
+    $stmt->execute($ids);
+    $confirmed = [];
+    foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $link) {
+        $id = (int)$link['mark_id'];
+        if (($candidates[$id] ?? 0) === (int)$link['entry_mark_id']) $confirmed[$id] = true;
+    }
+    $plan['issues'] = array_values(array_filter($plan['issues'], static fn(array $issue): bool => $issue['code'] !== 'repeated_entry_same_location' || !isset($confirmed[(int)$issue['mark_id']])));
+    return $plan;
+}
+
 /**
  * Debe llamarse en la misma transacción que guarda la marcación.
  * El bloqueo del trabajador serializa asociaciones del mismo trabajador.
@@ -161,7 +184,7 @@ function attendance_segments_import_legacy_day(PDO $pdo, int $workerId, string $
     $stmt = $pdo->prepare('SELECT id,worker_id,mark_date,marked_at,mark_type,location_id
         FROM attendance_marks WHERE worker_id=? AND mark_date=? ORDER BY marked_at,id FOR UPDATE');
     $stmt->execute([$workerId, $date]);
-    $plan = attendance_segments_plan_legacy($stmt->fetchAll(PDO::FETCH_ASSOC));
+    $plan = attendance_segments_ignore_linked_location_repetitions($pdo, attendance_segments_plan_legacy($stmt->fetchAll(PDO::FETCH_ASSOC)));
     if ($plan['issues']) return $plan + ['imported' => false];
     foreach ($plan['segments'] as $segment) {
         foreach ($segment['marks'] as $event) {
