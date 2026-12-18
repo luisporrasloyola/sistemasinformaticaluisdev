@@ -16,14 +16,28 @@ $workerId = (int) ($_GET['trabajador_id'] ?? 0);
 $positionId = (int) ($_GET['puesto_id'] ?? 0);
 require_personal_own_worker($workerId, false);
 
-$stmt = db()->prepare("SELECT wr.*, rc.name AS requirement, COALESCE(u.name, '') AS registered_by, fi.folder_id, fi.sort_order AS folder_item_order
+$sql = "SELECT wr.*, rc.name AS requirement, %s AS pmi_catalog_order, COALESCE(u.name, '') AS registered_by, fi.folder_id, fi.sort_order AS folder_item_order
     FROM worker_requirements wr
     JOIN requirements_catalog rc ON rc.id = wr.requirement_id
     LEFT JOIN users u ON u.id = wr.registered_by_user_id
     LEFT JOIN pmi_requirement_folder_items fi ON fi.requirement_record_id = wr.id
+    %s
     WHERE wr.worker_id = :worker_id AND wr.position_id = :position_id
-    ORDER BY rc.name");
-$stmt->execute(['worker_id' => $workerId, 'position_id' => $positionId]);
+    ORDER BY rc.name";
+$parameters = ['worker_id' => $workerId, 'position_id' => $positionId];
+try {
+    $stmt = db()->prepare(sprintf($sql,
+        'CASE WHEN rc.status = 1 AND lo.worker_id IS NULL THEN rc.pmi_sort_order ELSE 0 END',
+        'LEFT JOIN pmi_requirement_local_orders lo ON lo.worker_id = wr.worker_id AND lo.position_id = wr.position_id AND lo.scope_id = COALESCE(fi.folder_id, 0)'
+    ));
+    $stmt->execute($parameters);
+} catch (PDOException $error) {
+    if (!in_array((string) $error->getCode(), ['42S22', '42S02'], true)) {
+        throw $error;
+    }
+    $stmt = db()->prepare(sprintf($sql, '0', ''));
+    $stmt->execute($parameters);
+}
 $rows = filter_allowed_documents('requisitos.pmi_individual', $stmt->fetchAll(), 'requirement_id', 'view');
 
 foreach ($rows as &$row) {

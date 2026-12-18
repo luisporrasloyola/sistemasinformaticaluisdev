@@ -21,3 +21,18 @@ function pmi_order_insert(array $items, int $index, int $destination): array
     return $items;
 }
 
+/** Ordena los registros por catálogo dentro de sus espacios, conservando las posiciones de las carpetas. */
+function pmi_order_catalog_records(array $items): array
+{
+    $records = array_values(array_filter($items, static fn(array $item): bool => $item['kind'] === 'record'));
+    usort($records, static fn(array $left, array $right): int =>
+        ((int) $left['catalog_order'] ?: PHP_INT_MAX) <=> ((int) $right['catalog_order'] ?: PHP_INT_MAX));
+    $index = 0;
+    foreach ($items as &$item) {
+        if ($item['kind'] === 'record') {
+            $item = $records[$index++];
+        }
+    }
+    return $items;
+}
+

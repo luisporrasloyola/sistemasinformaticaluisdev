@@ -42,4 +42,18 @@ $destination = pmi_order_destination($records, 2, '', true, 20, 'record', 'befor
 if (array_column(pmi_order_insert($records, 2, $destination), 'id') !== [40, 20, 30]) {
     throw new RuntimeException('Folder ordering failed.');
 }
-echo "OK: {$cases} mixed folder/record movements, folder ordering and unavailable targets verified.\n";
+$catalogItems = [
+    ['kind' => 'record', 'id' => 20, 'catalog_order' => 2],
+    ['kind' => 'folder', 'id' => 10],
+    ['kind' => 'record', 'id' => 30, 'catalog_order' => 0],
+    ['kind' => 'record', 'id' => 40, 'catalog_order' => 1],
+];
+$visible = pmi_order_catalog_records($catalogItems);
+if (array_column($visible, 'id') !== [40, 10, 20, 30]) {
+    throw new RuntimeException('Catalog order changed the folder position or promoted an unranked record.');
+}
+$destination = pmi_order_destination($visible, 3, '', true, 20, 'record', 'before');
+if (array_column(pmi_order_insert($visible, 3, $destination), 'id') !== [40, 10, 30, 20]) {
+    throw new RuntimeException('Local drag must start from the displayed catalog order.');
+}
+echo "OK: {$cases} mixed folder/record movements, folder ordering, catalog ordering and local override verified.\n";

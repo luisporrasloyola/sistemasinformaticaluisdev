@@ -244,6 +244,8 @@ function attendance_report_state(string $key): array
         'rest_justified' => ['code' => 'DJ', 'label' => 'Descanso justificado', 'class' => 'legend-rest-justified'],
         'unscheduled' => ['code' => 'SHC', 'label' => 'Sin horario configurado', 'class' => 'report-state-unscheduled'],
         'holiday' => ['code' => 'FER', 'label' => 'Feriado', 'class' => 'legend-holiday'],
+        'worked_holiday' => ['code' => 'A-FER', 'label' => 'Trabajo en feriado', 'class' => 'legend-worked-holiday'],
+        'worked_non_working' => ['code' => 'A-NL', 'label' => 'Trabajo en día no laborable', 'class' => 'legend-non-working'],
         'non_working' => ['code' => 'NL', 'label' => 'No laborable', 'class' => 'legend-non-working'],
         'incomplete' => ['code' => 'MI', 'label' => 'Marcación incompleta', 'class' => 'report-state-incomplete'],
         default => ['code' => 'PEN', 'label' => 'Pendiente', 'class' => 'report-state-pending'],
@@ -758,7 +760,7 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 $manualOverride = $calendarEvent ? null : ($manualDayOverrides[$id][$date] ?? null);
                 // El día especial prevalece; las marcaciones permanecen intactas en la base.
                 $calendarOverrideType = (string) ($calendarEvent['event_type'] ?? '');
-                $calendarSuppressesMarks = attendance_calendar_overrides_marks($calendarOverrideType)
+                $calendarSuppressesMarks = attendance_calendar_overrides_marks($calendarOverrideType, $calendarEvent)
                     && !($laborCycle && $calendarOverrideType === 'rest');
                 if ($manualOverride || $calendarSuppressesMarks) { $entry = null; $exit = null; }
                 $activeSegmentDay = $configuredSegmentDay && !$manualOverride && !$calendarSuppressesMarks;
@@ -772,7 +774,10 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                     $scheduleDay = $segmentScheduleDays[$id][$date] ?? $scheduleDay;
                 }
                 $eventType = (string) ($calendarEvent['event_type'] ?? '');
-                $holidayDoubleEnabled = $eventType === 'holiday' && !isset($holidayDoubleDisabled[$id][$date]);
+                $editableNonWorking = $eventType === 'non_working' && isset($calendarEvent['non_working_double_enabled']);
+                $holidayDoubleEnabled = $editableNonWorking
+                    ? (bool) $calendarEvent['non_working_double_enabled']
+                    : ($eventType === 'holiday' && !isset($holidayDoubleDisabled[$id][$date]));
                 $holidayCalendarOnlyMarks = attendance_calendar_holiday_display($eventType, $entry, $exit, 'final_status');
                 $isNonWorking = attendance_calendar_is_non_working_event($eventType);
                 $hasSchedule = $scheduleDay !== null;
@@ -800,6 +805,9 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
 
             if ($manualOverride) {
                 $stateKey = 'absent';
+            } elseif ($editableNonWorking) {
+                $stateKey = attendance_calendar_worked_on_date($entry, $exit, $activeSegmentDay && $segmentDay['gross_minutes'] > 0)
+                    ? 'worked_non_working' : 'non_working';
             } elseif ($holidayCalendarOnlyMarks) {
                 $stateKey = 'holiday';
             } elseif ($entry || $exit || $activeSegmentDay && $segmentDay['gross_minutes'] > 0) {
@@ -899,7 +907,7 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 $exitOvertimeMinutes = (int) $segmentOvertimeDay['eligible_exit_minutes'];
                 $overtimeMinutes = $earlyOvertimeMinutes + $exitOvertimeMinutes;
             }
-            if ($eventType === 'holiday' && $entry && $scheduleDay) {
+            if (($eventType === 'holiday' || $editableNonWorking) && $entry && $scheduleDay) {
                 $holidayMinutes = attendance_holiday_apply_multiplier(
                     $workedMinutes, $earlyOvertimeMinutes, $exitOvertimeMinutes, $holidayDoubleEnabled
                 );
@@ -985,7 +993,12 @@ function attendance_report_build(string $dateFrom, string $dateTo, int $workerId
                 $stateKey = $manualResult === 'puntual' ? 'attended' : 'late';
                 if ($manualResult === 'puntual') $lateMinutes = 0;
             }
-            $state = attendance_report_state($stateKey);
+            $displayStateKey = $stateKey;
+            if ($eventType === 'holiday') {
+                $displayStateKey = attendance_calendar_worked_on_date($entry, $exit, $activeSegmentDay && $segmentDay['gross_minutes'] > 0)
+                    ? 'worked_holiday' : 'holiday';
+            }
+            $state = attendance_report_state($displayStateKey);
             $journey = attendance_report_journey_state($journeyKey);
             $entryLocation = $manualOverride ? '-' : (string) ($entry['mark_location'] ?? '-');
             $exitLocation = $manualOverride ? '-' : (string) ($exit['mark_location'] ?? '-');

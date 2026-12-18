@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__ . '/../includes/security.php';
 require_once __DIR__ . '/../config/database.php';
+require_once __DIR__ . '/../includes/worker_bank_wallets.php';
 require_module_access('requisitos.pmi_individual');
 
 $id = (int) ($_GET['id'] ?? 0);
@@ -19,9 +20,26 @@ $positions = $stmt->fetchAll();
 
 $bankAccounts = [];
 try {
-    $stmt = db()->prepare('SELECT b.name AS bank_name, a.account_number, a.currency, a.cci FROM worker_bank_accounts a JOIN worker_bank_catalog b ON b.id = a.bank_id WHERE a.worker_id = :id ORDER BY a.id');
-    $stmt->execute(['id' => $id]);
+    $accountFields = 'SELECT b.name AS bank_name, a.account_number, a.currency, a.cci';
+    $accountSource = ' FROM worker_bank_accounts a JOIN worker_bank_catalog b ON b.id = a.bank_id WHERE a.worker_id = :id ORDER BY a.id';
+    try {
+        $stmt = db()->prepare($accountFields . ', a.wallets_json' . $accountSource);
+        $stmt->execute(['id' => $id]);
+    } catch (PDOException $error) {
+        if ($error->getCode() !== '42S22') throw $error;
+        $stmt = db()->prepare($accountFields . $accountSource);
+        $stmt->execute(['id' => $id]);
+    }
     $bankAccounts = $stmt->fetchAll();
+    foreach ($bankAccounts as &$account) {
+        try {
+            $account['wallets'] = worker_wallets_normalize($account['wallets_json'] ?? []);
+        } catch (JsonException | DomainException $error) {
+            $account['wallets'] = [];
+        }
+        unset($account['wallets_json']);
+    }
+    unset($account);
 } catch (PDOException $e) {
     if ($e->getCode() !== '42S02') {
         throw $e;

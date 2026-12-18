@@ -44,7 +44,16 @@ require __DIR__ . '/../../includes/header.php';
         </div>
         <div class="pmi-worker-filter-field">
             <label class="form-label" for="workerSearch"><?= $personalView ? 'Mi información' : 'Buscar por nombre o DNI / documento' ?></label>
-            <select class="form-select" id="workerSearch" <?= $personalView ? 'disabled' : '' ?>><?php if ($pmiWorkerId && $pmiWorkerLabel !== ''): ?><option value="<?= $pmiWorkerId ?>" selected><?= e($pmiWorkerLabel) ?></option><?php endif; ?></select>
+            <div class="d-flex align-items-center gap-2">
+                <div class="pmi-worker-search">
+                    <select class="form-select" id="workerSearch" <?= $personalView ? 'disabled' : '' ?>><?php if ($pmiWorkerId && $pmiWorkerLabel !== ''): ?><option value="<?= $pmiWorkerId ?>" selected><?= e($pmiWorkerLabel) ?></option><?php endif; ?></select>
+                </div>
+                <?php if (is_admin()): ?>
+                    <button class="btn btn-outline-primary flex-shrink-0" type="button" id="pmiCatalogOrderButton" data-bs-toggle="modal" data-bs-target="#pmiCatalogOrderModal" title="Ordenar requisitos" aria-label="Ordenar requisitos">
+                        <i class="fa-solid fa-gear" aria-hidden="true"></i>
+                    </button>
+                <?php endif; ?>
+            </div>
         </div>
     </div>
 </div>
@@ -103,9 +112,16 @@ require __DIR__ . '/../../includes/header.php';
             </div>
             <form id="requirementSearchForm" class="mb-3" role="search">
                 <label class="visually-hidden" for="requirementSearchInput">Buscar por requisito</label>
-                <div class="input-group" style="max-width:420px">
-                    <input class="form-control" id="requirementSearchInput" type="search" placeholder="Escriba el nombre del requisito" autocomplete="off" aria-controls="requirementsTable">
-                    <button class="btn btn-outline-primary" type="submit"><i class="fa-solid fa-magnifying-glass me-1" aria-hidden="true"></i>Ver</button>
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <div class="input-group flex-grow-1" style="max-width:420px">
+                        <input class="form-control" id="requirementSearchInput" type="search" placeholder="Escriba el nombre del requisito" autocomplete="off" aria-controls="requirementsTable">
+                        <button class="btn btn-outline-primary" type="submit"><i class="fa-solid fa-magnifying-glass me-1" aria-hidden="true"></i>Ver</button>
+                    </div>
+                    <?php if (is_admin()): ?>
+                        <button class="btn btn-outline-secondary btn-sm" type="button" id="restoreRequirementOrderBtn" title="Aplicar el orden de la rueda a este puesto" disabled>
+                            <i class="fa-solid fa-rotate-left me-1" aria-hidden="true"></i>Restaurar orden
+                        </button>
+                    <?php endif; ?>
                 </div>
                 <div class="small text-muted mt-1" id="requirementSearchFeedback" role="status" aria-live="polite"></div>
             </form>
@@ -130,6 +146,28 @@ require __DIR__ . '/../../includes/header.php';
     </div>
 </div>
 
+<?php if (is_admin()): ?>
+<div class="modal fade" id="pmiCatalogOrderModal" tabindex="-1" aria-labelledby="pmiCatalogOrderTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <form class="modal-content" id="pmiCatalogOrderForm">
+            <div class="modal-header">
+                <h5 class="modal-title" id="pmiCatalogOrderTitle"><i class="fa-solid fa-gear me-2 text-primary" aria-hidden="true"></i>Orden de requisitos</h5>
+                <button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted mb-3">Arrastre las filas para ordenar los requisitos. El orden se aplica a todos los trabajadores.</p>
+                <p class="small mb-2" id="pmiCatalogOrderStatus" role="status"></p>
+                <ol class="list-group list-group-numbered" id="pmiCatalogOrderList"></ol>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Cancelar</button>
+                <button class="btn btn-primary" type="submit" disabled>Guardar orden</button>
+            </div>
+        </form>
+    </div>
+</div>
+<?php endif; ?>
+
 <div class="modal fade" id="workerBankAccountsViewModal" tabindex="-1" aria-labelledby="workerBankAccountsViewTitle" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content">
@@ -140,7 +178,7 @@ require __DIR__ . '/../../includes/header.php';
             <div class="modal-body">
                 <div class="table-responsive">
                     <table class="table table-striped table-sm align-middle mb-0">
-                        <thead><tr><th>Banco</th><th>Número de cuenta</th><th>Moneda</th><th>CCI</th></tr></thead>
+                        <thead><tr><th>Banco</th><th>Número de cuenta</th><th>Moneda</th><th>CCI</th><th>Billetera digital</th></tr></thead>
                         <tbody id="workerBankAccountsViewBody"></tbody>
                     </table>
                 </div>
@@ -307,6 +345,12 @@ require __DIR__ . '/../../includes/header.php';
 .pmi-worker-filters{background:#fff;border:1px solid #d7e3f2;border-radius:14px;box-shadow:0 4px 14px rgba(25,55,100,.04)}
 .pmi-worker-filter-grid{display:grid;grid-template-columns:minmax(210px,.42fr) minmax(0,1fr);gap:1rem;align-items:end}
 .pmi-worker-filter-field{min-width:0}
+.pmi-worker-search{flex:1;min-width:0}
+#pmiCatalogOrderButton{min-height:38px}
+#pmiCatalogOrderList .pmi-catalog-order-name{min-width:0;overflow-wrap:anywhere}
+#pmiCatalogOrderList .requirement-is-dragging{opacity:.45}
+#pmiCatalogOrderList .requirement-drop-before{box-shadow:inset 0 2px #8353ee}
+#pmiCatalogOrderList .requirement-drop-after{box-shadow:inset 0 -2px #8353ee}
 .pmi-worker-filter-field .form-label{display:block;margin-bottom:.4rem;font-size:.81rem;font-weight:700;color:#27436b}
 .pmi-worker-filter-field .form-select,.pmi-worker-filter-field .select2-container--bootstrap4 .select2-selection{min-height:38px;border-color:#cbd9ea;border-radius:8px}
 .pmi-worker-filter-field .form-select:focus,.pmi-worker-filter-field .select2-container--bootstrap4.select2-container--focus .select2-selection{border-color:#6da1f7;box-shadow:0 0 0 .2rem rgba(47,111,237,.14)}

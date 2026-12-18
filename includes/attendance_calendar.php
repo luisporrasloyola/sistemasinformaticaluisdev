@@ -113,9 +113,23 @@ function attendance_calendar_is_non_working_event(string $eventType): bool
 }
 
 /** Las marcaciones se conservan para auditoría, pero estos días prevalecen en asistencia. */
-function attendance_calendar_overrides_marks(string $eventType): bool
+function attendance_calendar_overrides_marks(string $eventType, ?array $event = null): bool
 {
+    if ($eventType === 'non_working' && isset($event['non_working_double_enabled'])) return false;
     return in_array($eventType, ['vacation', 'rest', 'non_working'], true);
+}
+
+function attendance_calendar_worked_on_date(?array $entry, ?array $exit, bool $segmentWorked): bool
+{
+    return $segmentWorked || ($entry && $exit
+        && (string) ($exit['marked_at'] ?? '') > (string) ($entry['marked_at'] ?? ''));
+}
+
+function attendance_calendar_save_non_working_double(PDO $pdo, int $eventId, bool $enabled): void
+{
+    $statement = $pdo->prepare("UPDATE attendance_calendar_days SET non_working_double_enabled = ?
+        WHERE id = ? AND event_type = 'non_working' AND scope_type = 'worker'");
+    $statement->execute([(int) $enabled, $eventId]);
 }
 
 /** Un tramo que continúa en feriado no constituye una nueva marcación de asistencia. */

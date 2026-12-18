@@ -1,22 +1,64 @@
 <?php
 declare(strict_types=1);
 
-function pmi_requirement_root_items(PDO $pdo, int $workerId, int $positionId): array
+require_once __DIR__ . '/pmi_requirement_order.php';
+
+function pmi_requirement_root_items(PDO $pdo, int $workerId, int $positionId, bool $useCatalogOrder = false): array
 {
-    $query = $pdo->prepare("SELECT 'record' AS kind, wr.id, wr.sort_order, rc.name
+    $catalogOrder = $useCatalogOrder ? 'CASE WHEN rc.status = 1 THEN rc.pmi_sort_order ELSE 0 END' : '0';
+    $query = $pdo->prepare("SELECT 'record' AS kind, wr.id, wr.sort_order, rc.name, $catalogOrder AS catalog_order, wr.requirement_id
         FROM worker_requirements wr JOIN requirements_catalog rc ON rc.id = wr.requirement_id
         LEFT JOIN pmi_requirement_folder_items fi ON fi.requirement_record_id = wr.id
         WHERE wr.worker_id = ? AND wr.position_id = ? AND fi.folder_id IS NULL
-        UNION ALL SELECT 'folder' AS kind, f.id, f.sort_order, f.name
+        UNION ALL SELECT 'folder' AS kind, f.id, f.sort_order, f.name, 0, NULL
         FROM pmi_requirement_folders f WHERE f.worker_id = ? AND f.position_id = ?
         AND EXISTS (SELECT 1 FROM pmi_requirement_folder_items fi WHERE fi.folder_id = f.id)
         ORDER BY CASE WHEN sort_order = 0 THEN 2147483647 ELSE sort_order END, kind, name, id");
     $query->execute([$workerId, $positionId, $workerId, $positionId]);
-    return $query->fetchAll();
+    return pmi_order_catalog_records($query->fetchAll());
+}
+
+function pmi_requirement_write_root_order(PDO $pdo, int $workerId, int $positionId, array $items): void
+{
+    $updateFolder = $pdo->prepare('UPDATE pmi_requirement_folders SET sort_order = ? WHERE id = ? AND worker_id = ? AND position_id = ?');
+    $updateRecord = $pdo->prepare('UPDATE worker_requirements SET sort_order = ? WHERE id = ? AND worker_id = ? AND position_id = ?');
+    foreach ($items as $index => $item) {
+        ($item['kind'] === 'folder' ? $updateFolder : $updateRecord)->execute([$index + 1, $item['id'], $workerId, $positionId]);
+    }
+}
+
+function pmi_requirement_restore_catalog_order(PDO $pdo, int $workerId, int $positionId): void
+{
+    $catalogIds = $pdo->query('SELECT id FROM requirements_catalog WHERE status = 1
+        ORDER BY (pmi_sort_order = 0), pmi_sort_order, name, id')->fetchAll(PDO::FETCH_COLUMN);
+    $catalogPositions = array_flip($catalogIds);
+    $root = pmi_requirement_root_items($pdo, $workerId, $positionId);
+    foreach ($root as &$item) {
+        $item['catalog_order'] = isset($catalogPositions[$item['requirement_id']]) ? $catalogPositions[$item['requirement_id']] + 1 : 0;
+    }
+    unset($item);
+    pmi_requirement_write_root_order($pdo, $workerId, $positionId, pmi_order_catalog_records($root));
+
+    $members = $pdo->prepare('SELECT fi.folder_id, wr.id FROM pmi_requirement_folder_items fi
+        JOIN worker_requirements wr ON wr.id = fi.requirement_record_id
+        JOIN requirements_catalog rc ON rc.id = wr.requirement_id
+        WHERE wr.worker_id = ? AND wr.position_id = ?
+        ORDER BY fi.folder_id, (rc.status <> 1), (rc.pmi_sort_order = 0), rc.pmi_sort_order, rc.name, rc.id, wr.id');
+    $members->execute([$workerId, $positionId]);
+    $update = $pdo->prepare('UPDATE pmi_requirement_folder_items SET sort_order = ? WHERE folder_id = ? AND requirement_record_id = ?');
+    $folderOrders = [];
+    foreach ($members->fetchAll() as $member) {
+        $folderId = (int) $member['folder_id'];
+        $folderOrders[$folderId] = ($folderOrders[$folderId] ?? 0) + 1;
+        $update->execute([$folderOrders[$folderId], $folderId, $member['id']]);
+    }
+
+    $pdo->prepare('DELETE FROM pmi_requirement_local_orders WHERE worker_id = ? AND position_id = ?')
+        ->execute([$workerId, $positionId]);
 }
 
 /** Extrae un registro y conserva el orden de los miembros restantes y sus separadores. */
-function pmi_requirement_remove_from_folder(PDO $pdo, int $workerId, int $positionId, int $recordId, string $targetKind, int $targetId, string $placement): void
+function pmi_requirement_remove_from_folder(PDO $pdo, int $workerId, int $positionId, int $recordId, string $targetKind, int $targetId, string $placement, bool $useRootCatalogOrder = false): void
 {
     if (!$pdo->inTransaction()) throw new LogicException('Se requiere una transaccion activa.');
     if (!in_array($placement, ['before', 'after', 'end'], true)) throw new DomainException('Destino no valido.');
@@ -27,7 +69,7 @@ function pmi_requirement_remove_from_folder(PDO $pdo, int $workerId, int $positi
     $source->execute([$recordId, $workerId, $positionId, $workerId, $positionId]);
     $folderId = (int) $source->fetchColumn();
     if (!$folderId) throw new DomainException('El requisito ya no pertenece a una carpeta de este puesto. Actualice la lista.');
-    $root = pmi_requirement_root_items($pdo, $workerId, $positionId);
+    $root = pmi_requirement_root_items($pdo, $workerId, $positionId, $useRootCatalogOrder);
     $destination = count($root);
     if ($placement !== 'end') {
         $destination = null;
@@ -64,15 +106,11 @@ function pmi_requirement_remove_from_folder(PDO $pdo, int $workerId, int $positi
         $pdo->prepare('DELETE FROM pmi_requirement_folders WHERE id = ? AND worker_id = ? AND position_id = ?')->execute([$folderId, $workerId, $positionId]);
         $root = array_values(array_filter($root, static fn(array $item): bool => !($item['kind'] === 'folder' && (int) $item['id'] === $folderId)));
     }
-    $updateFolder = $pdo->prepare('UPDATE pmi_requirement_folders SET sort_order = ? WHERE id = ? AND worker_id = ? AND position_id = ?');
-    $updateRecord = $pdo->prepare('UPDATE worker_requirements SET sort_order = ? WHERE id = ? AND worker_id = ? AND position_id = ?');
-    foreach ($root as $index => $item) {
-        ($item['kind'] === 'folder' ? $updateFolder : $updateRecord)->execute([$index + 1, $item['id'], $workerId, $positionId]);
-    }
+    pmi_requirement_write_root_order($pdo, $workerId, $positionId, $root);
 }
 
 /** Agrega un requisito externo al final de una carpeta sin modificar sus archivos. */
-function pmi_requirement_add_to_folder(PDO $pdo, int $workerId, int $positionId, int $recordId, int $folderId): void
+function pmi_requirement_add_to_folder(PDO $pdo, int $workerId, int $positionId, int $recordId, int $folderId, bool $useRootCatalogOrder = false): void
 {
     if (!$pdo->inTransaction()) throw new LogicException('Se requiere una transaccion activa.');
     $folder = $pdo->prepare('SELECT id FROM pmi_requirement_folders WHERE id = ? AND worker_id = ? AND position_id = ? FOR UPDATE');
@@ -86,17 +124,8 @@ function pmi_requirement_add_to_folder(PDO $pdo, int $workerId, int $positionId,
     if ($membership->fetchColumn() !== false) throw new DomainException('El requisito ya pertenece a una carpeta. Actualice la lista.');
 
     // Los separadores externos permanecen en la lista, en el espacio del registro retirado.
-    $root = $pdo->prepare("SELECT 'record' AS kind, wr.id, wr.sort_order, rc.name
-        FROM worker_requirements wr JOIN requirements_catalog rc ON rc.id = wr.requirement_id
-        LEFT JOIN pmi_requirement_folder_items fi ON fi.requirement_record_id = wr.id
-        WHERE wr.worker_id = ? AND wr.position_id = ? AND fi.folder_id IS NULL
-        UNION ALL SELECT 'folder' AS kind, f.id, f.sort_order, f.name
-        FROM pmi_requirement_folders f WHERE f.worker_id = ? AND f.position_id = ?
-        AND EXISTS (SELECT 1 FROM pmi_requirement_folder_items fi WHERE fi.folder_id = f.id)
-        ORDER BY CASE WHEN sort_order = 0 THEN 2147483647 ELSE sort_order END, kind, name, id");
-    $root->execute([$workerId, $positionId, $workerId, $positionId]);
     $previous = null;
-    foreach ($root->fetchAll() as $item) {
+    foreach (pmi_requirement_root_items($pdo, $workerId, $positionId, $useRootCatalogOrder) as $item) {
         if ($item['kind'] === 'record' && (int) $item['id'] === $recordId) break;
         $previous = $item;
     }

@@ -358,14 +358,14 @@ document.addEventListener('DOMContentLoaded', () => {
     </div>
     <div class="attendance-hour-panels mt-3">
     <div class="attendance-hour-purchases">
-        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
+        <div class="attendance-hour-panel-header">
             <div><strong>Horas compradas · <?= e($monthLabel) ?></strong><span class="d-block text-muted small"><?= e(attendance_report_hours_label((int) ($monthlyHours['purchased_minutes'] ?? 0))) ?> descontadas del saldo vigente</span></div>
             <?php if ($canBuyHours): ?><div class="attendance-hour-action-buttons"><button class="btn attendance-schedule-button" type="button" data-bs-toggle="modal" data-bs-target="#attendancePurchaseScheduleModal"><i class="fa-solid fa-calendar-days me-1" aria-hidden="true"></i>Programaciones<?= $scheduledPurchases ? ' (' . count($scheduledPurchases) . ')' : '' ?></button><button class="btn btn-primary" type="button" data-bs-toggle="modal" data-bs-target="#attendanceBuyHoursModal"><i class="fa-solid fa-cart-plus me-1" aria-hidden="true"></i>Comprar horas</button></div><?php endif; ?>
         </div>
         <?php if ($hourPurchases): ?><div class="table-responsive mt-2"><table class="table table-sm align-middle mb-0"><thead><tr><th>Fecha</th><th>Cantidad</th><th>Precio</th><th>Total</th><th>Registrado por</th><?php if ($canBuyHours): ?><th>Acciones</th><?php endif; ?></tr></thead><tbody><?php foreach ($hourPurchases as $purchase): ?><?php $purchaseUnit = (string) ($purchase['purchase_unit'] ?? 'hour'); $purchaseIsDay = $purchaseUnit === 'day'; $purchaseQuantity = (float) ($purchase['quantity_decimal'] ?? $purchase['hours_decimal']); ?><tr><td><?= e(date('d/m/Y', strtotime((string) $purchase['purchase_date']))) ?><?php if (!empty($purchase['purchase_end_date'])): ?><br><small class="text-muted">al <?= e(date('d/m/Y', strtotime((string) $purchase['purchase_end_date']))) ?></small><?php endif; ?></td><td><?= e(number_format($purchaseQuantity, 2, '.', '')) ?> <?= $purchaseIsDay ? 'día(s)' : 'h' ?></td><td>S/ <?= e(number_format((float) $purchase['hourly_rate'], 2, '.', ',')) ?> <?= $purchaseIsDay ? 'por día' : 'por hora' ?></td><td><strong>S/ <?= e(number_format((float) $purchase['total_amount'], 2, '.', ',')) ?></strong></td><td><?= e((string) ($purchase['registered_by'] ?: '—')) ?></td><?php if ($canBuyHours): ?><td class="text-nowrap"><button class="btn btn-sm btn-outline-primary edit-hour-purchase" type="button" data-bs-toggle="modal" data-bs-target="#attendanceBuyHoursModal" data-id="<?= (int) $purchase['id'] ?>" data-date="<?= e((string) $purchase['purchase_date']) ?>" data-end="<?= e((string) ($purchase['purchase_end_date'] ?? '')) ?>" data-unit="<?= e($purchaseUnit) ?>" data-quantity="<?= e((string) $purchaseQuantity) ?>" data-rate="<?= e((string) $purchase['hourly_rate']) ?>" title="Editar compra" aria-label="Editar compra"><i class="fa-solid fa-pen" aria-hidden="true"></i></button> <button class="btn btn-sm btn-outline-danger delete-hour-purchase" type="button" data-id="<?= (int) $purchase['id'] ?>" data-hours="<?= e((string) $purchase['hours_decimal']) ?>" title="Eliminar compra" aria-label="Eliminar compra"><i class="fa-solid fa-trash" aria-hidden="true"></i></button></td><?php endif; ?></tr><?php endforeach; ?></tbody></table></div><?php endif; ?>
     </div>
     <div class="attendance-hour-purchases">
-        <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
+        <div class="attendance-hour-panel-header">
             <div><strong>Descuento · <?= e($monthLabel) ?></strong><span class="d-block text-muted small"><?= e(attendance_report_hours_label((int) ($monthlyHours['discounted_minutes'] ?? 0))) ?> sumadas al saldo de horas</span></div>
             <?php if ($canDiscountHours): ?><div class="attendance-hour-action-buttons"><button class="btn attendance-schedule-button" type="button" data-bs-toggle="modal" data-bs-target="#attendanceDiscountScheduleModal"><i class="fa-solid fa-calendar-days me-1" aria-hidden="true"></i>Programaciones<?= $scheduledDiscounts ? ' (' . count($scheduledDiscounts) . ')' : '' ?></button><button class="btn btn-primary" type="button" data-bs-toggle="modal" data-bs-target="#attendanceDiscountModal"><i class="fa-solid fa-minus me-1" aria-hidden="true"></i>Nuevo descuento</button></div><?php endif; ?>
         </div>
@@ -380,21 +380,25 @@ document.addEventListener('DOMContentLoaded', () => {
     <div class="attendance-report-controls">
     <?php if (!$personalView && !$reportLocked): ?>
     <div class="report-early-overtime-toolbar" id="reportEarlyOvertimeToolbar" data-worker-id="<?= (int) $workerId ?>" data-date-from="<?= e($dateFrom) ?>" data-date-to="<?= e($dateTo) ?>">
-        <div><strong>Entrada anticipada autorizada</strong><small>Marque las fechas para autorizar la entrada anticipada. En feriado con duplicación activa, 30 minutos autorizados equivalen a 1 hora extra. La salida se calcula aparte: al superar 15 minutos de tolerancia, se cuenta desde la hora programada y solo se duplica si el interruptor del feriado está activo.</small><small class="report-early-overtime-status" id="earlyOvertimeSelectionStatus" role="status"></small></div>
+        <div><strong>Entrada anticipada autorizada</strong><small class="report-early-overtime-status" id="earlyOvertimeSelectionStatus" role="status"></small></div>
         <button class="btn btn-primary" type="button" id="saveEarlyOvertimeSelection"><i class="fa-solid fa-floppy-disk me-2"></i>Guardar selección</button>
     </div>
     <?php endif; ?>
     <?php if ($canAdjustWorked): ?>
     <div class="report-worked-double-toolbar" id="reportHourAdjustmentToolbar" data-worker-id="<?= (int) $workerId ?>" data-month="<?= e($month) ?>">
-        <div class="report-worked-double-icon"><i class="fa-solid fa-clock" aria-hidden="true"></i></div>
-        <div class="report-worked-double-copy"><strong>Agregar una hora</strong><small id="hourAdjustmentStatus" role="status"></small></div>
+        <div class="report-worked-double-copy">
+            <strong><span class="report-worked-double-icon" aria-hidden="true"><i class="fa-solid fa-clock"></i></span>Agregar una hora</strong>
+            <small id="hourAdjustmentStatus" role="status"></small>
+        </div>
         <button class="btn btn-success" type="button" id="saveHourAdjustment" disabled>Guardar +1 h</button>
     </div>
     <?php endif; ?>
     <?php if ($canDoubleWorked): ?>
     <div class="report-worked-double-toolbar" id="reportWorkedDoubleToolbar" data-worker-id="<?= (int) $workerId ?>" data-month="<?= e($month) ?>">
-        <div class="report-worked-double-icon"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i></div>
-        <div class="report-worked-double-copy"><strong>Duplicar horas extras</strong><small id="workedDoubleSelectionStatus" role="status"></small></div>
+        <div class="report-worked-double-copy">
+            <strong><span class="report-worked-double-icon" aria-hidden="true"><i class="fa-solid fa-clock-rotate-left"></i></span>Duplicar horas extras</strong>
+            <small id="workedDoubleSelectionStatus" role="status"></small>
+        </div>
         <button class="btn btn-success" type="button" id="saveWorkedDoubleSelection" disabled><i class="fa-solid fa-floppy-disk me-1" aria-hidden="true"></i>Guardar duplicación</button>
     </div>
     <?php endif; ?>
@@ -447,7 +451,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
                     </td>
                     <td class="report-lateness-cell"><?= $row['late_minutes'] > 0 ? e(attendance_report_minutes_label((int) $row['late_minutes'])) : '-' ?></td>
-                    <td class="report-rest-state-cell"><?php if ($canEditDailyProject && empty($row['purchased_day']) && (string) $row['date'] <= date('Y-m-d') && empty($row['calendar_event_type']) && ($row['labor_regime'] ?? 'regular') === 'regular' && in_array((string) ($row['state_key'] ?? ''), ['attended','late','early_exit','late_early_exit','absent','incomplete'], true)): $statusValue = match ((string) $row['state_key']) { 'attended' => 'puntual', 'late' => 'tardanza', 'absent' => 'falta', default => '' }; ?><label class="attendance-report-state report-state-code-only report-result-select <?= e($row['state_class']) ?>" title="<?= e($row['state_label']) ?>"><strong><?= e($row['state_code']) ?></strong><select class="report-daily-result" data-worker-id="<?= (int) $workerId ?>" data-work-date="<?= e((string) $row['date']) ?>" aria-label="Estado de asistencia del <?= e(date('d/m/Y', strtotime((string) $row['date']))) ?>"><option value="" disabled <?= $statusValue === '' ? 'selected' : '' ?>><?= e($row['state_label']) ?></option><option value="puntual" <?= $statusValue === 'puntual' ? 'selected' : '' ?>>Asisti&#243; sin incidencias</option><option value="tardanza" <?= $statusValue === 'tardanza' ? 'selected' : '' ?>>Asisti&#243; con tardanza</option><option value="falta" <?= $statusValue === 'falta' ? 'selected' : '' ?>>Falt&#243;</option></select></label><?php elseif (($row['state_code'] ?? '') !== 'PEN'): ?><span class="attendance-report-state report-state-code-only <?= e($row['state_class']) ?>" title="<?= e($row['state_label']) ?>" aria-label="<?= e($row['state_label']) ?>"><strong><?= e($row['state_code']) ?></strong></span><?php endif; ?><?php if (!empty($row['rest_justification_file_path'])): ?><a class="report-rest-file-link" href="<?= e(APP_URL . '/' . ltrim((string) $row['rest_justification_file_path'], '/')) ?>" target="_blank" rel="noopener" title="Ver justificante: <?= e((string) $row['rest_justification_file_name']) ?>" aria-label="Ver justificante del descanso"><i class="fa-solid fa-paperclip" aria-hidden="true"></i></a><?php endif; ?><?php if ($canJustifyRest && (string) $row['state_key'] === 'rest'): ?><button class="btn btn-sm report-rest-justify-button" type="button" data-bs-toggle="modal" data-bs-target="#restJustificationModal" data-worker-id="<?= (int) $workerId ?>" data-rest-date="<?= e((string) $row['date']) ?>" data-file-url="<?= !empty($row['rest_justification_file_path']) ? e(APP_URL . '/' . ltrim((string) $row['rest_justification_file_path'], '/')) : '' ?>" data-file-name="<?= e((string) ($row['rest_justification_file_name'] ?? '')) ?>" title="<?= !empty($row['rest_justified']) ? 'Reemplazar justificante' : 'Adjuntar justificante' ?>"><i class="fa-solid <?= !empty($row['rest_justified']) ? 'fa-arrows-rotate' : 'fa-file-arrow-up' ?>" aria-hidden="true"></i></button><?php endif; ?></td>
+                    <td class="report-rest-state-cell"><?php if ($canEditDailyProject && empty($row['purchased_day']) && (string) $row['date'] <= date('Y-m-d') && empty($row['calendar_event_type']) && ($row['labor_regime'] ?? 'regular') === 'regular' && in_array((string) ($row['state_key'] ?? ''), ['attended','late','early_exit','late_early_exit','absent','incomplete'], true)): $statusValue = match ((string) $row['state_key']) { 'attended' => 'puntual', 'late' => 'tardanza', 'absent' => 'falta', default => '' }; ?>
+                        <button type="button" class="attendance-report-state report-state-code-only report-result-select <?= e($row['state_class']) ?>"
+                            data-worker-id="<?= (int) $workerId ?>" data-work-date="<?= e((string) $row['date']) ?>"
+                            data-current-result="<?= e($statusValue) ?>" data-state-label="<?= e($row['state_label']) ?>"
+                            data-calendar-allowed="<?= (string) $row['date'] < date('Y-m-d') ? '1' : '0' ?>"
+                            aria-controls="reportResultMenu" aria-expanded="false"
+                            title="<?= e($row['state_label']) ?>" aria-label="<?= e($row['state_label'] . ' del ' . date('d/m/Y', strtotime((string) $row['date'])) . '. Cambiar estado') ?>">
+                            <strong><?= e($row['state_code']) ?></strong>
+                        </button>
+                    <?php elseif (($row['state_code'] ?? '') !== 'PEN'): ?><span class="attendance-report-state report-state-code-only <?= e($row['state_class']) ?>" title="<?= e($row['state_label']) ?>" aria-label="<?= e($row['state_label']) ?>"><strong><?= e($row['state_code']) ?></strong></span><?php endif; ?><?php if (!empty($row['rest_justification_file_path'])): ?><a class="report-rest-file-link" href="<?= e(APP_URL . '/' . ltrim((string) $row['rest_justification_file_path'], '/')) ?>" target="_blank" rel="noopener" title="Ver justificante: <?= e((string) $row['rest_justification_file_name']) ?>" aria-label="Ver justificante del descanso"><i class="fa-solid fa-paperclip" aria-hidden="true"></i></a><?php endif; ?><?php if ($canJustifyRest && (string) $row['state_key'] === 'rest'): ?><button class="btn btn-sm report-rest-justify-button" type="button" data-bs-toggle="modal" data-bs-target="#restJustificationModal" data-worker-id="<?= (int) $workerId ?>" data-rest-date="<?= e((string) $row['date']) ?>" data-file-url="<?= !empty($row['rest_justification_file_path']) ? e(APP_URL . '/' . ltrim((string) $row['rest_justification_file_path'], '/')) : '' ?>" data-file-name="<?= e((string) ($row['rest_justification_file_name'] ?? '')) ?>" title="<?= !empty($row['rest_justified']) ? 'Reemplazar justificante' : 'Adjuntar justificante' ?>"><i class="fa-solid <?= !empty($row['rest_justified']) ? 'fa-arrows-rotate' : 'fa-file-arrow-up' ?>" aria-hidden="true"></i></button><?php endif; ?></td>
                     <td><span class="journey-state <?= e($row['journey_class']) ?>"><?= e($row['journey_label']) ?></span></td>
                     <?php $editorName = trim((string)($editIndicators['latest'][(string)$row['date']]['name'] ?? '')); $editorParts = preg_split('/\s+/u', $editorName, -1, PREG_SPLIT_NO_EMPTY) ?: []; $editorShort = count($editorParts) > 1 ? $editorParts[0] . ' ' . $editorParts[count($editorParts) >= 4 ? count($editorParts) - 2 : 1] : ($editorParts[0] ?? '—'); ?>
                     <td class="report-last-editor" title="<?= e($editorName) ?>"><?php if (count($editorParts) > 1): ?><span><?= e($editorParts[0]) ?></span><span><?= e($editorParts[count($editorParts) >= 4 ? count($editorParts) - 2 : 1]) ?></span><?php else: ?><?= e($editorShort) ?><?php endif; ?></td>
@@ -770,6 +783,53 @@ document.addEventListener('DOMContentLoaded', () => {
 <?php endif; ?>
 <?php endif; ?>
 <?php if ($canEditDailyProject): ?>
+<div id="reportResultMenu" class="report-result-menu" role="group" aria-label="Cambiar estado de asistencia" hidden>
+    <div data-result-panel="main">
+        <small class="report-result-current" data-current-status></small>
+        <button type="button" data-result="puntual">Asistió sin incidencias</button>
+        <button type="button" data-result="tardanza">Asistió con tardanza</button>
+        <button type="button" data-result-next="absence">Faltó <i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
+    </div>
+    <div data-result-panel="absence" hidden>
+        <button type="button" class="report-result-back" data-result-next="main"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i> Estado de asistencia</button>
+        <button type="button" data-result="falta">Registrar falta</button>
+        <button type="button" data-calendar-type="vacation">Vacaciones</button>
+        <button type="button" data-calendar-type="holiday">Feriado</button>
+        <button type="button" data-calendar-type="non_working">No laborable</button>
+        <button type="button" data-result-next="rest">Descanso <i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
+    </div>
+    <div data-result-panel="rest" hidden>
+        <button type="button" class="report-result-back" data-result-next="absence"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i> Descanso</button>
+        <button type="button" data-calendar-type="rest" data-rest-kind="hours">A cuenta de horas</button>
+        <button type="button" data-calendar-type="rest" data-rest-kind="regime">Régimen laboral</button>
+    </div>
+</div>
+<div class="modal fade" id="reportCalendarCorrectionModal" tabindex="-1" aria-labelledby="reportCalendarCorrectionTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered"><form class="modal-content" id="reportCalendarCorrectionForm">
+        <div class="modal-header">
+            <div><h2 class="modal-title fs-5" id="reportCalendarCorrectionTitle"></h2><small class="text-muted" id="reportCalendarCorrectionDate"></small></div>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+        </div>
+        <div class="modal-body">
+            <input type="hidden" name="source" value="report">
+            <input type="hidden" name="worker_id">
+            <input type="hidden" name="mark_date">
+            <input type="hidden" name="calendar_event_type">
+            <input type="hidden" name="rest_kind">
+            <div class="form-check form-switch mb-3" id="reportCalendarDoubleGroup" hidden>
+                <input type="checkbox" class="form-check-input" role="switch" id="reportCalendarDouble" checked>
+                <label for="reportCalendarDouble" class="form-check-label">Duplicar horas</label>
+            </div>
+            <label class="form-label" for="reportCalendarReason">Observación</label>
+            <textarea class="form-control" id="reportCalendarReason" name="reason" rows="3" maxlength="500" required></textarea>
+            <div class="text-danger small mt-2" data-calendar-error role="alert" hidden></div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+            <button type="submit" class="btn btn-primary">Guardar cambios</button>
+        </div>
+    </form></div>
+</div>
 <div class="modal fade" id="reportNewAttendanceModal" tabindex="-1" aria-labelledby="reportNewAttendanceTitle" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered"><form class="modal-content" id="reportNewAttendanceForm">
         <div class="modal-header"><div><h2 class="modal-title fs-5" id="reportNewAttendanceTitle">Registrar asistencia</h2><small class="text-muted" id="reportNewAttendanceDate"></small></div><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>

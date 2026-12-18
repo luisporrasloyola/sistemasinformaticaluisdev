@@ -2,43 +2,154 @@ const BASE_URL = window.APP_URL || window.location.origin;
 const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
 const personalServiceUrl = (file) => `${window.personalServiceBase || BASE_URL + "/servicios"}/${file}`;
 
-document.querySelectorAll('.report-daily-result').forEach(select => {
-    let savedValue = select.value;
-    select.addEventListener('change', async () => {
-        const body = new FormData();
+const reportResultMenu = document.getElementById('reportResultMenu');
+if (reportResultMenu) {
+    const calendarModal = document.getElementById('reportCalendarCorrectionModal');
+    const calendarForm = document.getElementById('reportCalendarCorrectionForm');
+    const calendarError = calendarForm.querySelector('[data-calendar-error]');
+    let trigger;
+    let calendarTrigger;
+
+    const request = async (endpoint, body) => {
         body.append('csrf_token', csrf);
-        body.append('worker_id', select.dataset.workerId);
-        body.append('work_date', select.dataset.workDate);
-        body.append('attendance_result', select.value);
-        select.disabled = true;
+        const response = await fetch(`${BASE_URL}/servicios/control_personal/${endpoint}`, {method: 'POST', body});
+        const result = await response.json();
+        if ((!response.ok || !result.ok) && !result.needs_marks) throw new Error(result.message);
+        return result;
+    };
+
+    const closeMenu = (restoreFocus = false) => {
+        if (!trigger) return;
+        const button = trigger;
+        trigger = null;
+        reportResultMenu.hidden = true;
+        button.setAttribute('aria-expanded', 'false');
+        if (restoreFocus) button.focus({preventScroll: true});
+    };
+
+    const showPanel = (level, previousLevel) => {
+        const panel = reportResultMenu.querySelector(`[data-result-panel="${level}"]`);
+        reportResultMenu.querySelectorAll('[data-result-panel]').forEach(item => { item.hidden = item !== panel; });
+        const anchor = trigger.getBoundingClientRect();
+        const {offsetWidth: width, offsetHeight: height} = reportResultMenu;
+        reportResultMenu.style.left = `${Math.max(8, Math.min(anchor.left, document.documentElement.clientWidth - width - 8))}px`;
+        const top = anchor.bottom + height + 4 <= window.innerHeight ? anchor.bottom + 4 : anchor.top - height - 4;
+        reportResultMenu.style.top = `${Math.max(8, top)}px`;
+        (panel.querySelector(`[data-result-next="${previousLevel}"]:not([hidden])`) || panel.querySelector('button:not(:disabled)'))
+            .focus({preventScroll: true});
+    };
+
+    const dateLabel = button => button.dataset.workDate.split('-').reverse().join('/');
+    document.querySelectorAll('button.report-result-select').forEach(button => {
+        button.addEventListener('click', () => {
+            if (trigger === button) return closeMenu(true);
+            closeMenu();
+            trigger = button;
+            button.setAttribute('aria-expanded', 'true');
+            reportResultMenu.querySelector('[data-current-status]').textContent = button.dataset.stateLabel;
+            reportResultMenu.querySelectorAll('[data-result]').forEach(option => {
+                option.disabled = option.dataset.result !== 'falta' && option.dataset.result === button.dataset.currentResult;
+            });
+            reportResultMenu.querySelectorAll('[data-calendar-type], [data-result-next="rest"]').forEach(option => {
+                option.hidden = button.dataset.calendarAllowed !== '1';
+            });
+            reportResultMenu.hidden = false;
+            showPanel('main');
+        });
+    });
+
+    reportResultMenu.addEventListener('click', async event => {
+        const option = event.target.closest('button');
+        if (!option || !trigger) return;
+        if (option.dataset.resultNext) {
+            showPanel(option.dataset.resultNext, option.closest('[data-result-panel]').dataset.resultPanel);
+            return;
+        }
+
+        const button = trigger;
+        closeMenu(true);
+        const {workerId, workDate} = button.dataset;
+        const {calendarType, restKind, result} = option.dataset;
+        if (calendarType) {
+            calendarTrigger = button;
+            calendarForm.reset();
+            calendarError.hidden = true;
+            calendarForm.elements.worker_id.value = workerId;
+            calendarForm.elements.mark_date.value = workDate;
+            calendarForm.elements.calendar_event_type.value = calendarType;
+            calendarForm.elements.rest_kind.value = restKind || '';
+            document.getElementById('reportCalendarCorrectionTitle').textContent = option.textContent.trim();
+            document.getElementById('reportCalendarCorrectionDate').textContent = dateLabel(button);
+            document.getElementById('reportCalendarDoubleGroup').hidden = !['holiday', 'non_working'].includes(calendarType);
+            bootstrap.Modal.getOrCreateInstance(calendarModal).show();
+            return;
+        }
+        if (result === 'falta') {
+            const confirmation = await Swal.fire({
+                icon: 'question', title: 'Registrar falta', text: dateLabel(button), showCancelButton: true,
+                confirmButtonText: 'Registrar falta', cancelButtonText: 'Cancelar'
+            });
+            if (!confirmation.isConfirmed) return;
+        }
+        button.disabled = true;
         try {
-            const response = await fetch(`${BASE_URL}/servicios/control_personal/guardar_estado_reporte.php`, {method:'POST',body});
-            const result = await response.json();
-            if (result.needs_marks) {
-                const form = document.getElementById('reportNewAttendanceForm');
-                const modal = document.getElementById('reportNewAttendanceModal');
-                if (!form || !modal || !window.bootstrap) throw new Error('No se pudo abrir el registro de asistencia.');
-                form.reset();
-                form.elements.worker_id.value = select.dataset.workerId;
-                form.elements.mark_date.value = select.dataset.workDate;
-                form.elements.attendance_result.value = select.value;
-                document.getElementById('reportNewAttendanceDate').textContent = select.dataset.workDate.split('-').reverse().join('/');
-                select.value = savedValue;
-                select.disabled = false;
-                bootstrap.Modal.getOrCreateInstance(modal).show();
+            const body = new FormData();
+            body.set('worker_id', workerId);
+            body.set('work_date', workDate);
+            body.set('attendance_result', result);
+            const saved = await request('guardar_estado_reporte.php', body);
+            if (!saved.needs_marks) {
+                window.location.reload();
                 return;
             }
-            if (!response.ok || !result.ok) throw new Error(result.message || 'No se pudo guardar el estado.');
-            savedValue = select.value;
-            window.location.reload();
+            const form = document.getElementById('reportNewAttendanceForm');
+            form.reset();
+            form.elements.worker_id.value = workerId;
+            form.elements.mark_date.value = workDate;
+            form.elements.attendance_result.value = result;
+            document.getElementById('reportNewAttendanceDate').textContent = dateLabel(button);
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('reportNewAttendanceModal')).show();
         } catch (error) {
-            select.value = savedValue;
-            if (window.Swal) await Swal.fire('Atención', error.message || 'No se pudo guardar el estado.', 'warning');
-            else alert(error.message || 'No se pudo guardar el estado.');
-            select.disabled = false;
+            await Swal.fire('Atención', error.message || 'No se pudo guardar el estado.', 'warning');
+        } finally {
+            button.disabled = false;
         }
     });
-});
+
+    document.addEventListener('click', event => {
+        if (trigger && !reportResultMenu.contains(event.target) && !trigger.contains(event.target)) closeMenu();
+    });
+    reportResultMenu.addEventListener('focusout', event => {
+        if (!reportResultMenu.contains(event.relatedTarget)) closeMenu();
+    });
+    reportResultMenu.addEventListener('keydown', event => {
+        if (event.key === 'Escape') closeMenu(true);
+    });
+    window.addEventListener('resize', () => closeMenu(true));
+    window.addEventListener('scroll', event => {
+        if (!reportResultMenu.contains(event.target)) closeMenu(true);
+    }, {capture: true, passive: true});
+
+    calendarModal.addEventListener('shown.bs.modal', () => calendarForm.elements.reason.focus());
+    calendarModal.addEventListener('hidden.bs.modal', () => calendarTrigger?.focus({preventScroll: true}));
+    calendarForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        const button = calendarForm.querySelector('button[type="submit"]');
+        const body = new FormData(calendarForm);
+        body.set('holiday_double_enabled', document.getElementById('reportCalendarDouble').checked ? '1' : '0');
+        calendarError.hidden = true;
+        button.disabled = true;
+        try {
+            await request('guardar_calendario_desde_asistencia.php', body);
+            window.location.reload();
+        } catch (error) {
+            calendarError.textContent = error.message || 'No se pudo actualizar el calendario.';
+            calendarError.hidden = false;
+        } finally {
+            button.disabled = false;
+        }
+    });
+}
 
 const reportNewAttendanceForm = document.getElementById('reportNewAttendanceForm');
 if (reportNewAttendanceForm) {
@@ -803,7 +914,7 @@ if (workedDoubleToolbar) {
         status.textContent = checks.length === 0
             ? 'No hay jornadas completas en esta página.'
             : changed.length === 0
-                ? 'Marque o desmarque las fechas que desea cambiar.'
+                ? 'Marque o desmarque las fechas para aplicar o retirar la duplicación.'
                 : `${changed.length} fecha${changed.length === 1 ? '' : 's'} pendiente${changed.length === 1 ? '' : 's'} de guardar.`;
     };
     checks.forEach(check => check.addEventListener('change', refresh));
@@ -851,7 +962,7 @@ if (hourAdjustmentToolbar) {
     const refresh = () => {
         const count = pending().length;
         button.disabled = count === 0;
-        status.textContent = count ? `${count} fecha(s) pendiente(s) de guardar.` : 'Marque las fechas a las que desea agregar una hora.';
+        status.textContent = count ? `${count} fecha(s) pendiente(s) de guardar.` : 'Marque las fechas a las que desea agregar una hora y guarde los cambios.';
     };
     checks.forEach(check => check.addEventListener('change', refresh));
     refresh();
@@ -1289,6 +1400,9 @@ function initAttendanceMatrixDetail() {
         const cell = fields.adminMarkOpen?._selectedCell;
         fields.permitScheduleEdit?.classList.toggle('d-none', isAbsent || !(Number(cell?.dataset.markedScheduleId) || Number(cell?.dataset.scheduleId)) || cell.dataset.manualEnabled !== '1');
     };
+    const isCalendarWithMarks = (type) => ['holiday', 'non_working'].includes(type);
+    const calendarCorrectionCell = () => fields.manualCalendarType?.value === 'non_working'
+        ? manualForm?._viewedCell : fields.adminMarkOpen?._selectedCell;
     const isHolidayAttendanceCorrection = () => {
         return fields.manualCalendarType?.value === 'holiday'
             && (fields.manualResultPunctual?.checked || fields.manualResultLate?.checked);
@@ -1297,19 +1411,23 @@ function initAttendanceMatrixDetail() {
         const type = fields.manualCalendarType?.value || '';
         if (type && fields.manualResultAbsent?.checked) fields.manualResultAbsent.checked = false;
         const selectedCell = fields.adminMarkOpen?._selectedCell;
-        const attendanceSelected = !!fields.manualResultPunctual?.checked || !!fields.manualResultLate?.checked;
-        const showCalendar = !attendanceSelected
-            && (!!fields.manualResultAbsent?.checked || type !== '' || !!selectedCell?.dataset.calendarType);
+        const allowsMarks = isCalendarWithMarks(type);
+        const calendarCell = calendarCorrectionCell();
+        const showCalendar = selectedCell?.dataset.manualEnabled === '1';
         fields.manualCalendarSection?.classList.toggle('d-none', !showCalendar);
-        fields.holidayInfoButton?.classList.toggle('d-none', type !== 'holiday');
-        fields.holidayDoubleWrap?.classList.toggle('d-none', type !== 'holiday');
+        fields.holidayInfoButton?.classList.toggle('d-none', !allowsMarks);
+        fields.holidayDoubleWrap?.classList.toggle('d-none', !allowsMarks);
         if (fields.holidayDoubleEnabled) {
-            fields.holidayDoubleEnabled.disabled = type !== 'holiday' || selectedCell?.dataset.manualEnabled !== '1';
-            fields.holidayDoubleWrap.title = selectedCell?.dataset.calendarType === 'holiday'
+            fields.holidayDoubleEnabled.disabled = !allowsMarks || selectedCell?.dataset.manualEnabled !== '1';
+            fields.holidayDoubleWrap.title = calendarCell?.dataset.calendarType === type
+                && (type === 'holiday' || calendarCell?.dataset.nonWorkingEditable === '1')
                 ? 'Se guarda al cambiar el interruptor.'
                 : 'Se guardará junto con la corrección.';
             fields.holidayDoubleLabel.textContent = fields.holidayDoubleEnabled.checked ? 'Duplicar horas' : 'Sin duplicar';
         }
+        const nonWorkingHint = document.getElementById('matrixNonWorkingHint');
+        nonWorkingHint?.classList.toggle('d-none', type !== 'non_working');
+        document.getElementById('matrixCalendarHint')?.classList.toggle('d-none', type === 'non_working');
         const isCalendar = type !== '' && !isHolidayAttendanceCorrection();
         const isRest = type === 'rest';
         fields.manualRestKindField?.classList.toggle('d-none', !isRest);
@@ -1321,7 +1439,7 @@ function initAttendanceMatrixDetail() {
         modalElement.querySelectorAll('.attendance-result-choice input').forEach((input) => {
             input.required = !isCalendar;
         });
-        const hideMarkFields = isCalendar && type !== 'holiday';
+        const hideMarkFields = isCalendar && !allowsMarks;
         if (hideMarkFields) {
             modalElement.querySelectorAll('.attendance-mark-input input, .attendance-mark-input select').forEach((input) => { input.disabled = true; });
             if (fields.manualScheduleSelect) fields.manualScheduleSelect.disabled = true;
@@ -1611,10 +1729,11 @@ function initAttendanceMatrixDetail() {
         if (continuationNotice) { continuationNotice.classList.add('d-none'); continuationNotice.textContent = ''; }
         fields.worker.textContent = cell.dataset.worker || '';
         fields.company.textContent = cell.dataset.company || 'Sin empresa';
-        const code = cell.dataset.code || '-';
+        const detailCell = (viewedCell || cell).dataset.calendarType === 'non_working' ? (viewedCell || cell) : cell;
+        const code = detailCell.dataset.code || '-';
         const isExtraDay = /^DE[1-9]\d*$/.test(code);
         const summaryCode = isExtraDay || /^A\d+$/.test(code) ? 'A' : (code === 'ASA' ? 'A' : (code === 'ATSA' ? 'T' : code));
-        fields.status.textContent = isExtraDay ? (cell.dataset.status || 'Día Extra') : (({ A: 'Asistió', T: 'Tarde', F: 'Faltó' })[summaryCode] || cell.dataset.status || 'Sin marcaciones');
+        fields.status.textContent = isExtraDay ? (cell.dataset.status || 'Día Extra') : (({ A: 'Asistió', T: 'Tarde', F: 'Faltó' })[summaryCode] || detailCell.dataset.status || 'Sin marcaciones');
         fields.entry.textContent = cell.dataset.entry || '-';
         fields.exit.textContent = cell.dataset.exit || '-';
         if (additionalSegmentsButton) {
@@ -1714,8 +1833,9 @@ function initAttendanceMatrixDetail() {
             }
             setManualAbsenceMode(isAbsentResult);
             syncTodayEditFields(cell);
-            fields.manualCalendarType.value = ['vacation', 'rest', 'holiday', 'non_working'].includes(cell.dataset.calendarType) ? cell.dataset.calendarType : '';
-            if (fields.holidayDoubleEnabled) fields.holidayDoubleEnabled.checked = cell.dataset.holidayDoubleEnabled !== '0';
+            const calendarCell = (viewedCell || cell).dataset.calendarType === 'non_working' ? (viewedCell || cell) : cell;
+            fields.manualCalendarType.value = ['vacation', 'rest', 'holiday', 'non_working'].includes(calendarCell.dataset.calendarType) ? calendarCell.dataset.calendarType : '';
+            if (fields.holidayDoubleEnabled) fields.holidayDoubleEnabled.checked = calendarCell.dataset.holidayDoubleEnabled !== '0';
             fields.manualRestKind.value = cell.dataset.calendarName === 'A cuenta de horas' ? 'hours' : (cell.dataset.calendarName === 'Régimen laboral' ? 'regime' : '');
             syncManualCalendarMode();
             fields.manualEntryLocation.value = cell.dataset.entryLocationId || '';
@@ -1767,7 +1887,12 @@ function initAttendanceMatrixDetail() {
         fields.badge.textContent = isExtraDay ? code : summaryCode;
         fields.badge.className = 'badge attendance-detail-badge';
         if (isExtraDay) fields.badge.classList.add('detail-badge-neutral');
-        else if (summaryCode === 'A') fields.badge.classList.add('detail-badge-ok');
+        else if (summaryCode === 'A-NL' || summaryCode === 'A-FER') {
+            const suffix = document.createElement('b');
+            suffix.textContent = summaryCode.slice(2);
+            fields.badge.replaceChildren('A-', suffix);
+            fields.badge.classList.add(summaryCode === 'A-FER' ? 'detail-badge-worked-holiday' : 'detail-badge-worked-non-working');
+        } else if (summaryCode === 'A') fields.badge.classList.add('detail-badge-ok');
         else if (summaryCode === 'T') fields.badge.classList.add('detail-badge-warning');
         else if (summaryCode === 'F') fields.badge.classList.add('detail-badge-danger');
         else fields.badge.classList.add('detail-badge-neutral');
@@ -1782,7 +1907,9 @@ function initAttendanceMatrixDetail() {
 
     const chooseManualAttendance = (isAbsent) => {
         const savedHoliday = fields.adminMarkOpen?._selectedCell?.dataset.calendarType === 'holiday';
-        fields.manualCalendarType.value = !isAbsent && savedHoliday ? 'holiday' : '';
+        if (fields.manualCalendarType.value !== 'non_working' || isAbsent) {
+            fields.manualCalendarType.value = !isAbsent && savedHoliday ? 'holiday' : '';
+        }
         syncManualCalendarMode();
         setManualAbsenceMode(isAbsent);
         syncTodayEditFields(fields.adminMarkOpen?._selectedCell);
@@ -1813,18 +1940,27 @@ function initAttendanceMatrixDetail() {
             Swal.fire('No se pudo guardar', error.message || 'Inténtelo nuevamente.', 'warning');
         }
     });
-    fields.manualCalendarType?.addEventListener('change', syncManualCalendarMode);
+    fields.manualCalendarType?.addEventListener('change', () => {
+        const type = fields.manualCalendarType.value;
+        const cell = calendarCorrectionCell();
+        if (isCalendarWithMarks(type) && fields.holidayDoubleEnabled) {
+            fields.holidayDoubleEnabled.checked = cell?.dataset.calendarType !== type || cell.dataset.holidayDoubleEnabled !== '0';
+        }
+        syncManualCalendarMode();
+    });
     fields.holidayDoubleEnabled?.addEventListener('change', async () => {
-        const cell = fields.adminMarkOpen?._selectedCell;
+        const cell = calendarCorrectionCell();
         if (!cell) return;
+        const type = fields.manualCalendarType.value;
         const enabled = fields.holidayDoubleEnabled.checked;
         fields.holidayDoubleLabel.textContent = enabled ? 'Duplicar horas' : 'Sin duplicar';
-        if (cell.dataset.calendarType !== 'holiday') return;
+        if (cell.dataset.calendarType !== type || (type === 'non_working' && cell.dataset.nonWorkingEditable !== '1')) return;
         fields.holidayDoubleEnabled.disabled = true;
         const body = new FormData();
         body.append('worker_id', cell.dataset.workerId || '');
         body.append('mark_date', cell.dataset.dateIso || '');
         body.append('double_enabled', enabled ? '1' : '0');
+        body.append('calendar_event_type', type);
         body.append('csrf_token', csrf);
         try {
             const response = await fetch(`${window.APP_URL}/servicios/control_personal/guardar_duplicacion_feriado.php`, { method: 'POST', body });
@@ -1844,11 +1980,11 @@ function initAttendanceMatrixDetail() {
     fields.holidayInfoButton?.addEventListener('click', () => {
         Swal.fire({
             icon: 'info',
-            title: 'Feriado',
-            html: '<p>Al seleccionar <strong>Feriado</strong>, el sistema cuenta al doble las horas del horario asignado.</p>'
+            title: fields.manualCalendarType.value === 'non_working' ? 'No laborable' : 'Feriado',
+            html: '<p>El interruptor duplica las horas extras de entrada y salida que correspondan. Las horas trabajadas conservan su cálculo habitual.</p>'
                 + '<p>Si el responsable autoriza una entrada anticipada en el reporte, ese tiempo también se duplica. Por ejemplo, entrar a las <strong>7:30 p. m.</strong> para un turno de las <strong>8:00 p. m.</strong> suma <strong>1 hora extra</strong>.</p>'
                 + '<p>Para una salida habitual a las <strong>5:30 p. m.</strong>, las horas extra se cuentan si marcas después de las <strong>5:45 p. m.</strong>. Salir a las <strong>7:30 p. m.</strong> equivale a <strong>4 horas extra</strong>.</p>'
-                + '<p class="mb-0"><strong>El interruptor «Duplicar horas» está activo por defecto. Si lo desactiva, no se duplican las horas trabajadas ni las horas extras de entrada o salida para ese trabajador y fecha.</strong></p>',
+                + '<p class="mb-0"><strong>El interruptor «Duplicar horas» está activo por defecto y se configura por trabajador y fecha.</strong></p>',
             confirmButtonText: 'Entendido'
         });
     });
@@ -1866,9 +2002,10 @@ function initAttendanceMatrixDetail() {
             syncManualLocationRequirements();
             const selectedCell = fields.adminMarkOpen?._selectedCell;
             const calendarMode = !!fields.manualCalendarType?.value && !isHolidayAttendanceCorrection();
-            const holidayWithMarks = calendarMode && fields.manualCalendarType?.value === 'holiday'
+            const calendarType = fields.manualCalendarType?.value || '';
+            const calendarWithMarks = calendarMode && isCalendarWithMarks(calendarType)
                 && !!(fields.manualEntry?.value || fields.manualExit?.value);
-            const calendarOnlyMode = calendarMode && !holidayWithMarks;
+            const calendarOnlyMode = calendarMode && !calendarWithMarks;
             const scheduleRequired = fields.manualScheduleSelect?.required;
             if (calendarOnlyMode && fields.manualScheduleSelect) fields.manualScheduleSelect.required = false;
             const formValid = manualForm.reportValidity();
@@ -1921,8 +2058,10 @@ function initAttendanceMatrixDetail() {
                 ['entry_time', 'exit_time', 'entry_location_id', 'exit_location_id', 'project_id', 'schedule_id'].forEach((name) => body.delete(name));
                 body.delete('daily_project_changed');
             }
-            if (holidayWithMarks) body.set('attendance_result', 'feriado');
-            if (fields.manualCalendarType?.value === 'holiday') {
+            if (calendarWithMarks && calendarType === 'holiday') body.set('attendance_result', 'feriado');
+            if (calendarWithMarks && calendarType === 'non_working' && !body.get('attendance_result')) body.set('attendance_result', 'puntual');
+            if (calendarOnlyMode && calendarType === 'non_working') body.set('mark_date', viewedDate);
+            if (isCalendarWithMarks(calendarType)) {
                 body.set('holiday_double_enabled', fields.holidayDoubleEnabled?.checked ? '1' : '0');
             }
             body.append('csrf_token', csrf);
@@ -3256,6 +3395,7 @@ function initRequirementsModule() {
     }
 
     requirementModal = new bootstrap.Modal(document.getElementById('requirementModal'));
+    bindPmiCatalogOrder();
     const replicateModalElement = document.getElementById('replicateRequirementModal');
     if (replicateModalElement) {
         replicateRequirementModal = new bootstrap.Modal(replicateModalElement);
@@ -3333,6 +3473,7 @@ function initRequirementsModule() {
     document.getElementById('downloadSelectedRequirementsBtn')?.addEventListener('click', downloadSelectedRequirementsBundle);
     document.getElementById('deleteAllRequirementsBtn')?.addEventListener('click', deleteAllRequirements);
     document.getElementById('createRequirementFolderBtn')?.addEventListener('click', createRequirementFolderWithSelection);
+    document.getElementById('restoreRequirementOrderBtn')?.addEventListener('click', restoreRequirementOrder);
     document.getElementById('addRequirementSeparatorBtn')?.addEventListener('click', () => {
         if (separatorPlacementId !== null) { separatorPlacementId = null; selectedSeparatorSlots.clear(); renderRequirements(); return; }
         startRequirementSeparatorPlacement(0);
@@ -3522,6 +3663,16 @@ function renderWorkerBankAccounts(accounts, workerName = '') {
         [account.bank_name, account.account_number, account.currency === 'USD' ? 'Dólares (USD)' : 'Soles (PEN)', account.cci].forEach(value => {
             row.insertCell().textContent = value || '-';
         });
+        const walletCell = row.insertCell();
+        if (account.wallets?.length) {
+            account.wallets.forEach(wallet => {
+                const line = document.createElement('div');
+                line.textContent = `${wallet.name}: ${wallet.number}`;
+                walletCell.append(line);
+            });
+        } else {
+            walletCell.textContent = '—';
+        }
     });
 }
 
@@ -3535,10 +3686,123 @@ function setWorkerImageDownload(elementId, workerId, type, available) {
     link.title = available ? `Descargar ${type}` : `No hay ${type} disponible`;
 }
 
+function bindPmiCatalogOrder() {
+    const modal = document.getElementById('pmiCatalogOrderModal');
+    if (!modal) return;
+    const form = document.getElementById('pmiCatalogOrderForm');
+    const list = document.getElementById('pmiCatalogOrderList');
+    const status = document.getElementById('pmiCatalogOrderStatus');
+    const save = form.querySelector('[type="submit"]');
+    const endpoint = personalServiceUrl('orden_catalogo_requisitos_pmi.php');
+    let version = '';
+    let request = null;
+    let dragged = null;
+    let dropTarget = null;
+
+    const clearDrop = () => {
+        dropTarget?.classList.remove('requirement-drop-before', 'requirement-drop-after');
+        dropTarget = null;
+    };
+    modal.addEventListener('show.bs.modal', async () => {
+        request?.abort();
+        const controller = new AbortController();
+        request = controller;
+        version = '';
+        save.disabled = true;
+        list.replaceChildren();
+        status.textContent = 'Cargando requisitos…';
+        try {
+            const response = await fetch(endpoint, {signal: controller.signal});
+            const data = await response.json();
+            if (controller.signal.aborted) return;
+            if (!response.ok || !data.ok) throw new Error(data.message);
+            version = data.version;
+            list.innerHTML = data.rows.map(row => `
+                <li class="list-group-item d-flex align-items-center gap-2 py-2 requirement-drag-handle" draggable="true" data-catalog-id="${Number(row.id)}">
+                    <span class="pmi-catalog-order-name">${escapeHtml(row.name)}</span>
+                </li>`).join('');
+            status.textContent = data.rows.length ? '' : 'El catálogo está vacío.';
+            save.disabled = data.rows.length === 0;
+        } catch (error) {
+            if (!controller.signal.aborted) status.textContent = error instanceof SyntaxError ? 'No se pudo cargar el catálogo.' : error.message || 'No se pudo cargar el catálogo.';
+        }
+    });
+    modal.addEventListener('hide.bs.modal', event => {
+        if (form.getAttribute('aria-busy') === 'true') {
+            event.preventDefault();
+            return;
+        }
+        request?.abort();
+    });
+    list.addEventListener('dragstart', event => {
+        const row = event.target.closest('li[data-catalog-id]');
+        if (!row || save.disabled) {
+            event.preventDefault();
+            return;
+        }
+        dragged = row;
+        event.dataTransfer.setData('text/plain', dragged.dataset.catalogId);
+        event.dataTransfer.effectAllowed = 'move';
+        dragged.classList.add('requirement-is-dragging');
+    });
+    list.addEventListener('dragover', event => {
+        const target = event.target.closest('li');
+        clearDrop();
+        if (!dragged || !target || target === dragged) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        const rect = target.getBoundingClientRect();
+        target.classList.add(event.clientY < rect.top + rect.height / 2 ? 'requirement-drop-before' : 'requirement-drop-after');
+        dropTarget = target;
+    });
+    list.addEventListener('drop', event => {
+        if (!dragged || !dropTarget || event.target.closest('li') !== dropTarget) return;
+        event.preventDefault();
+        const placement = dropTarget.classList.contains('requirement-drop-before') ? 'before' : 'after';
+        dropTarget[placement](dragged);
+        clearDrop();
+    });
+    list.addEventListener('dragend', () => {
+        dragged?.classList.remove('requirement-is-dragging');
+        dragged = null;
+        clearDrop();
+    });
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (save.disabled) return;
+        save.disabled = true;
+        form.setAttribute('aria-busy', 'true');
+        status.textContent = 'Guardando orden…';
+        const order = Array.from(list.children, row => Number(row.dataset.catalogId));
+        const body = new URLSearchParams({csrf_token: csrf, order: JSON.stringify(order), version});
+        try {
+            const response = await fetch(endpoint, {method: 'POST', body});
+            const data = await response.json();
+            if (!response.ok || !data.ok) throw new Error(data.message);
+            form.removeAttribute('aria-busy');
+            bootstrap.Modal.getInstance(modal).hide();
+        } catch (error) {
+            status.textContent = error instanceof SyntaxError ? 'No se pudo guardar el orden.' : error.message || 'No se pudo guardar el orden.';
+            return;
+        } finally {
+            form.removeAttribute('aria-busy');
+            save.disabled = false;
+        }
+        try {
+            await loadRequirements();
+        } catch {
+            Swal.fire('Orden guardado', 'Actualice la página para ver el nuevo orden.', 'info');
+        }
+    });
+}
+
 async function loadRequirements() {
-    if (!currentWorkerId || !currentPositionId) return;
-    const response = await fetch(`${personalServiceUrl('listar_requisitos.php')}?trabajador_id=${currentWorkerId}&puesto_id=${currentPositionId}&t=${Date.now()}`);
+    const workerId = currentWorkerId;
+    const positionId = currentPositionId;
+    if (!workerId || !positionId) return;
+    const response = await fetch(`${personalServiceUrl('listar_requisitos.php')}?trabajador_id=${workerId}&puesto_id=${positionId}&t=${Date.now()}`);
     const data = await response.json();
+    if (workerId !== currentWorkerId || positionId !== currentPositionId) return;
     if (!data.ok) {
         Swal.fire('Atención', data.message || 'No se pudieron cargar los requisitos.', 'warning');
         return;
@@ -3557,6 +3821,8 @@ async function loadRequirements() {
 
 function renderRequirements() {
     const search = requirementSearchTerm.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const restoreButton = document.getElementById('restoreRequirementOrderBtn');
+    if (restoreButton) restoreButton.disabled = requirementOrderSaving || !requirementRows.length;
     const separatorButton = document.getElementById('addRequirementSeparatorBtn');
     if (separatorButton) {
         separatorButton.innerHTML = separatorPlacementId !== null ? '<i class="fa-solid fa-xmark me-1"></i>Cancelar' : '<i class="fa-solid fa-minus me-1"></i>Separador';
@@ -3582,6 +3848,8 @@ function renderRequirements() {
         const rightOrder = Number(right[field]) || Number.MAX_SAFE_INTEGER;
         return leftOrder - rightOrder || String(left.requirement || left.name).localeCompare(String(right.requirement || right.name), 'es') || Number(left.id) - Number(right.id);
     };
+    const catalogOrderCompare = (left, right) =>
+        (Number(left.pmi_catalog_order) || Number.MAX_SAFE_INTEGER) - (Number(right.pmi_catalog_order) || Number.MAX_SAFE_INTEGER);
     const canDragOrder = !search && separatorPlacementId === null && window.pmiCanReplicateRequirement === true && window.pmiPersonalReadOnly !== true;
     const orderAttributes = (kind, id, folderId = 0) => canDragOrder ? `data-order-kind="${kind}" data-order-id="${Number(id)}" data-order-scope="${Number(folderId) || 0}"` : '';
     const orderCellAttributes = canDragOrder ? 'class="requirement-drag-handle" draggable="true" title="Arrastrar para ordenar"' : '';
@@ -3592,6 +3860,12 @@ function renderRequirements() {
         .sort((a, b) => (Number(a.item.sort_order) || Number.MAX_SAFE_INTEGER) - (Number(b.item.sort_order) || Number.MAX_SAFE_INTEGER)
             || (a.kind === b.kind ? 0 : a.kind === 'folder' ? -1 : 1)
             || orderCompare(a.item, b.item, 'sort_order'));
+    // Keep folder positions while applying the catalog order to loose records.
+    ungrouped.sort(catalogOrderCompare);
+    let recordIndex = 0;
+    topLevel.forEach(entry => {
+        if (entry.kind === 'record') entry.item = ungrouped[recordIndex++];
+    });
     const renderSeparatorSlot = (scopeType, scopeId, afterItemId, showPlacement = true) => {
         const existing = requirementSeparators.find(item => item.scope_type === scopeType && Number(item.scope_id) === Number(scopeId) && Number(item.after_item_id) === Number(afterItemId));
         if (existing) {
@@ -3650,7 +3924,7 @@ function renderRequirements() {
     };
     if (search) {
         const matches = requirementRows.filter(row => String(row.requirement || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().includes(search));
-        matches.sort((a, b) => String(a.requirement).localeCompare(String(b.requirement), 'es'));
+        matches.sort((a, b) => catalogOrderCompare(a, b) || String(a.requirement).localeCompare(String(b.requirement), 'es'));
         matches.forEach((row, index) => renderRow(row, false, false, index, matches.length));
         if (!matches.length) tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-4">No se encontraron requisitos con esa búsqueda.</td></tr>';
         const requirementSearchFeedback = document.getElementById('requirementSearchFeedback');
@@ -3662,7 +3936,8 @@ function renderRequirements() {
     topLevel.forEach(({kind, item}, index) => {
         if (kind === 'folder') {
             const folder = item;
-            const rows = requirementRows.filter(row => String(row.folder_id) === String(folder.id)).sort((a, b) => orderCompare(a, b, 'folder_item_order'));
+            const rows = requirementRows.filter(row => String(row.folder_id) === String(folder.id))
+                .sort((a, b) => catalogOrderCompare(a, b) || orderCompare(a, b, 'folder_item_order'));
             groupHeader(folder, rows.length, index);
             if (openRequirementFolders.has(String(folder.id))) {
                 renderSeparatorSlot('folder', folder.id, 0);
@@ -4510,6 +4785,36 @@ async function uploadQuickPhoto(event) {
 }
 
 let requirementOrderSaving = false;
+
+async function restoreRequirementOrder() {
+    if (requirementOrderSaving || !currentWorkerId || !currentPositionId || !requirementRows.length) return;
+    const workerId = currentWorkerId;
+    const positionId = currentPositionId;
+    const button = document.getElementById('restoreRequirementOrderBtn');
+    requirementOrderSaving = true;
+    button.disabled = true;
+    const body = new URLSearchParams({
+        csrf_token: csrf,
+        worker_id: workerId,
+        position_id: positionId,
+        action: 'restore_catalog_order'
+    });
+
+    try {
+        const response = await fetch(`${BASE_URL}/servicios/ordenar_requisitos_pmi.php`, {method: 'POST', body});
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.message || 'No se pudo restaurar el orden.');
+        if (workerId === currentWorkerId && positionId === currentPositionId) {
+            await loadRequirements();
+        }
+    } catch (error) {
+        Swal.fire('Atención', error.message || 'No se pudo restaurar el orden.', 'warning');
+    } finally {
+        requirementOrderSaving = false;
+        button.disabled = !requirementRows.length;
+    }
+}
+
 function bindRequirementOrderDrag(tbody) {
     if (tbody.dataset.orderDragBound) return;
     tbody.dataset.orderDragBound = '1';
@@ -4576,6 +4881,8 @@ function bindRequirementOrderDrag(tbody) {
         if (Number(currentWorkerId) !== Number(workerId) || Number(currentPositionId) !== Number(positionId)) return;
         requirementOrderSaving = true;
         tbody.setAttribute('aria-busy', 'true');
+        const restoreButton = document.getElementById('restoreRequirementOrderBtn');
+        if (restoreButton) restoreButton.disabled = true;
         const body = new FormData();
         body.append('csrf_token', csrf);
         body.append('worker_id', workerId);
@@ -4594,6 +4901,7 @@ function bindRequirementOrderDrag(tbody) {
         } finally {
             requirementOrderSaving = false;
             tbody.removeAttribute('aria-busy');
+            if (restoreButton) restoreButton.disabled = !requirementRows.length;
         }
     });
     tbody.addEventListener('dragend', () => {

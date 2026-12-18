@@ -62,10 +62,12 @@ if (!$workerId || !manual_valid_date($markDate)) manual_response(['ok' => false,
 if ($markDate > date('Y-m-d')) manual_response(['ok' => false, 'message' => 'No se pueden corregir jornadas futuras.'], 409);
 $sameDay = $markDate === date('Y-m-d');
 if (!in_array($attendanceResult, ['puntual', 'tardanza', 'falta', 'feriado'], true)) manual_response(['ok' => false, 'message' => 'Seleccione el resultado de la asistencia.'], 422);
-if (!in_array($calendarEventType, ['', 'holiday'], true)) manual_response(['ok' => false, 'message' => 'El día especial seleccionado requiere una corrección de calendario.'], 422);
-if ($calendarEventType === 'holiday' && !in_array($holidayDoubleEnabled, ['0', '1'], true)) manual_response(['ok' => false, 'message' => 'Estado de duplicación inválido.'], 422);
+if (!in_array($calendarEventType, ['', 'holiday', 'non_working'], true)) manual_response(['ok' => false, 'message' => 'El día especial seleccionado requiere una corrección de calendario.'], 422);
+$calendarWithMarks = in_array($calendarEventType, ['holiday', 'non_working'], true);
+$calendarDate = $calendarEventType === 'non_working' ? $projectViewDate : $markDate;
+if ($calendarWithMarks && !in_array($holidayDoubleEnabled, ['0', '1'], true)) manual_response(['ok' => false, 'message' => 'Estado de duplicación inválido.'], 422);
 if ($attendanceResult === 'feriado' && $calendarEventType !== 'holiday') manual_response(['ok' => false, 'message' => 'FER solo puede registrarse en un día feriado.'], 422);
-if ($calendarEventType === 'holiday' && $attendanceResult === 'falta') manual_response(['ok' => false, 'message' => 'No se puede registrar una falta y trabajo en feriado a la vez.'], 422);
+if ($calendarWithMarks && $attendanceResult === 'falta') manual_response(['ok' => false, 'message' => 'No se puede registrar una falta y trabajo en un día especial a la vez.'], 422);
 if ($reason === '' || mb_strlen($reason) > 500) manual_response(['ok' => false, 'message' => 'Ingrese el motivo de la corrección.'], 422);
 if ($projectProvided && $projectId < 0) manual_response(['ok' => false, 'message' => 'Seleccione un proyecto válido.'], 422);
 
@@ -83,7 +85,7 @@ $calendarWorker->execute(['worker' => $workerId]);
 $calendarCompanyId = $calendarWorker->fetchColumn();
 if ($calendarCompanyId === false) manual_response(['ok' => false, 'message' => 'El trabajador no existe.'], 404);
 $calendarEvent = attendance_calendar_event_for_worker($markDate, $workerId, (int) $calendarCompanyId);
-if ($calendarEvent && $attendanceResult !== 'falta' && $calendarEventType !== 'holiday') {
+if ($calendarEvent && $attendanceResult !== 'falta' && !$calendarWithMarks) {
     $existingMark = $pdo->prepare('SELECT id FROM attendance_marks WHERE worker_id = :worker AND mark_date = :date LIMIT 1');
     $existingMark->execute(['worker' => $workerId, 'date' => $markDate]);
     if (!$existingMark->fetchColumn()) {
@@ -149,10 +151,10 @@ if ($attendanceResult === 'falta') {
 }
 
 if ($entryTime === '' && $exitTime === '' && !$requestedScheduleId && !$projectProvided) manual_response(['ok' => false, 'message' => 'Ingrese al menos la hora de entrada o de salida.'], 422);
-if ($calendarEventType === 'holiday' && $entryTime === '' && $exitTime === '') {
-    $existingHolidayMark = $pdo->prepare('SELECT id FROM attendance_marks WHERE worker_id=:worker AND mark_date=:date LIMIT 1');
-    $existingHolidayMark->execute(['worker' => $workerId, 'date' => $markDate]);
-    if (!$existingHolidayMark->fetchColumn()) manual_response(['ok' => false, 'message' => 'Ingrese al menos una marcación para registrar trabajo en feriado.'], 422);
+if ($calendarWithMarks && $entryTime === '' && $exitTime === '') {
+    $existingCalendarMark = $pdo->prepare('SELECT id FROM attendance_marks WHERE worker_id=:worker AND mark_date=:date LIMIT 1');
+    $existingCalendarMark->execute(['worker' => $workerId, 'date' => $markDate]);
+    if (!$existingCalendarMark->fetchColumn()) manual_response(['ok' => false, 'message' => 'Ingrese al menos una marcación para registrar trabajo en un día especial.'], 422);
 }
 if ($sameDay && $exitTime !== '' && !$allowTodayExit) manual_response(['ok' => false, 'message' => 'Pulse «Permitir editar» antes de guardar la salida de hoy.'], 422);
 if (($entryTime !== '' && !manual_valid_time($entryTime)) || ($exitTime !== '' && !manual_valid_time($exitTime))) manual_response(['ok' => false, 'message' => 'Ingrese horas válidas.'], 422);
@@ -318,8 +320,12 @@ try {
         $beforeStmt->execute([$workerId, ...$beforeIds]);
         foreach ($beforeStmt as $beforeMark) $beforeMarks[$beforeMark['mark_type']] = $beforeMark;
     }
-    $reopenUntil = $affectedEndDate($pdo, $workerId, $markDate, $exitMarkDate ?? '');
-    attendance_report_reopen_for_correction($pdo, $workerId, $markDate, $reopenUntil, $reason, $actorId);
+    if ($calendarDate !== $markDate && ($calendarDate < $markDate
+        || $calendarDate > substr((string) ($beforeMarks['salida']['marked_at'] ?? ''), 0, 10))) {
+        throw new DomainException('La fecha no corresponde al tramo seleccionado.');
+    }
+    $reopenUntil = max($calendarDate, $affectedEndDate($pdo, $workerId, $markDate, $exitMarkDate ?? ''));
+    attendance_report_reopen_for_correction($pdo, $workerId, min($markDate, $calendarDate), $reopenUntil, $reason, $actorId);
     $clearOverride = $pdo->prepare('DELETE FROM attendance_manual_day_overrides WHERE worker_id=:worker AND mark_date=:date');
     $clearOverride->execute(['worker' => $workerId, 'date' => $markDate]);
     $entrySavedId = $entryTime !== '' ? $saveMark('entrada', $entryTime, $entryLocationId) : $selectedEntryMarkId;
@@ -404,27 +410,37 @@ try {
             ]);
         }
     }
-    if ($calendarEventType === 'holiday' && (string) ($calendarEvent['event_type'] ?? '') !== 'holiday') {
+    if ($calendarWithMarks) $calendarEvent = attendance_calendar_event_for_worker($calendarDate, $workerId, (int) $calendarCompanyId);
+    $calendarEventId = (int) ($calendarEvent['id'] ?? 0);
+    if ($calendarWithMarks && (($calendarEvent['event_type'] ?? '') !== $calendarEventType
+        || ($calendarEventType === 'non_working' && !isset($calendarEvent['non_working_double_enabled'])))) {
+        $calendarName = attendance_calendar_event_label($calendarEventType);
         $hasMark = $pdo->prepare('SELECT id FROM attendance_marks WHERE worker_id=:worker AND mark_date=:date LIMIT 1');
         $hasMark->execute(['worker' => $workerId, 'date' => $markDate]);
-        if (!$hasMark->fetchColumn()) throw new DomainException('Debe existir una marcación para corregir el feriado desde esta pantalla.');
+        if (!$hasMark->fetchColumn()) throw new DomainException('Debe existir una marcación para corregir este día desde el Dashboard.');
         $disableCalendarDay = $pdo->prepare("UPDATE attendance_calendar_days SET status=0
             WHERE scope_type='worker' AND worker_id=:worker AND calendar_date=:date
               AND (end_date IS NULL OR end_date=:end_date) AND status=1");
-        $disableCalendarDay->execute(['worker' => $workerId, 'date' => $markDate, 'end_date' => $markDate]);
-        $insertHoliday = $pdo->prepare("INSERT INTO attendance_calendar_days
+        $disableCalendarDay->execute(['worker' => $workerId, 'date' => $calendarDate, 'end_date' => $calendarDate]);
+        $insertCalendarDay = $pdo->prepare("INSERT INTO attendance_calendar_days
             (calendar_date,end_date,event_type,name,scope_type,company_id,worker_id,status,created_by_user_id)
-            VALUES (:date,:end_date,'holiday','Feriado','worker',NULL,:worker,1,:actor)");
-        $insertHoliday->execute(['date' => $markDate, 'end_date' => $markDate, 'worker' => $workerId, 'actor' => $actorId]);
-        $auditHoliday = $pdo->prepare("INSERT INTO attendance_calendar_corrections
+            VALUES (:date,:end_date,:type,:name,'worker',NULL,:worker,1,:actor)");
+        $insertCalendarDay->execute(['date' => $calendarDate, 'end_date' => $calendarDate, 'type' => $calendarEventType,
+            'name' => $calendarName, 'worker' => $workerId, 'actor' => $actorId]);
+        $calendarEventId = (int) $pdo->lastInsertId();
+        $auditCalendarDay = $pdo->prepare("INSERT INTO attendance_calendar_corrections
             (worker_id,calendar_date,previous_event_type,previous_name,event_type,event_name,reason,adjusted_by_user_id)
-            VALUES (:worker,:date,:previous_type,:previous_name,'holiday','Feriado',:reason,:actor)");
-        $auditHoliday->execute([
-            'worker' => $workerId, 'date' => $markDate,
+            VALUES (:worker,:date,:previous_type,:previous_name,:type,:name,:reason,:actor)");
+        $auditCalendarDay->execute([
+            'worker' => $workerId, 'date' => $calendarDate, 'type' => $calendarEventType, 'name' => $calendarName,
             'previous_type' => $calendarEvent['event_type'] ?? null,
             'previous_name' => $calendarEvent['name'] ?? null,
             'reason' => $reason, 'actor' => $actorId,
         ]);
+    }
+    if ($calendarEventType === 'non_working') {
+        attendance_calendar_save_non_working_double($pdo, $calendarEventId, $holidayDoubleEnabled === '1');
+        if ($calendarDate !== $markDate) $clearOverride->execute(['worker' => $workerId, 'date' => $calendarDate]);
     }
     if ($calendarEventType === 'holiday') {
         $saveDouble = $pdo->prepare('INSERT INTO attendance_holiday_double_overrides

@@ -3,12 +3,14 @@ declare(strict_types=1);
 require_once __DIR__ . '/../includes/security.php';
 require_once __DIR__ . '/../config/database.php';
 require_role('Administrador');
+require_module_access('requisitos.pmi_individual');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') json_response(['ok' => false, 'message' => 'Método no permitido.'], 405);
 verify_csrf($_POST['csrf_token'] ?? null);
 
 $workerId = filter_var($_POST['worker_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 $positionId = filter_var($_POST['position_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+$restoreCatalogOrder = ($_POST['action'] ?? '') === 'restore_catalog_order';
 $recordId = filter_var($_POST['record_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 $kind = (string) ($_POST['kind'] ?? '');
 $direction = (string) ($_POST['direction'] ?? '');
@@ -20,7 +22,9 @@ $insideMove = $targetId && $targetKind === 'folder' && $kind === 'record' && $pl
 $outsidePlacement = (string) ($_POST['outside_placement'] ?? '');
 $outsideMove = $kind === 'record' && $placement === 'outside' && in_array($outsidePlacement, ['before', 'after', 'end'], true)
     && ($outsidePlacement === 'end' || ($targetId && in_array($targetKind, ['folder', 'record'], true)));
-if (!$workerId || !$positionId || !$recordId || !in_array($kind, ['folder', 'record'], true) || (!$dragMove && !$insideMove && !$outsideMove && !in_array($direction, ['up', 'down'], true))) {
+$validMove = $recordId && in_array($kind, ['folder', 'record'], true)
+    && ($dragMove || $insideMove || $outsideMove || in_array($direction, ['up', 'down'], true));
+if (!$workerId || !$positionId || (!$restoreCatalogOrder && !$validMove)) {
     json_response(['ok' => false, 'message' => 'Movimiento inválido.'], 422);
 }
 
@@ -34,6 +38,24 @@ try {
     $position = $pdo->prepare('SELECT 1 FROM worker_positions WHERE worker_id = ? AND position_id = ? FOR UPDATE');
     $position->execute([$workerId, $positionId]);
     if (!$position->fetchColumn()) throw new RuntimeException('El puesto no pertenece al trabajador.');
+    if ($restoreCatalogOrder) {
+        pmi_requirement_restore_catalog_order($pdo, (int) $workerId, (int) $positionId);
+        $pdo->commit();
+        json_response(['ok' => true]);
+    }
+    $localScopes = [];
+    $saveLocalOrder = null;
+    try {
+        $scopeQuery = $pdo->prepare('SELECT scope_id FROM pmi_requirement_local_orders WHERE worker_id = ? AND position_id = ?');
+        $scopeQuery->execute([$workerId, $positionId]);
+        $localScopes = array_fill_keys($scopeQuery->fetchAll(PDO::FETCH_COLUMN), true);
+        $saveLocalOrder = $pdo->prepare('INSERT IGNORE INTO pmi_requirement_local_orders (worker_id, position_id, scope_id) VALUES (?, ?, ?)');
+    } catch (PDOException $error) {
+        if ((string) $error->getCode() !== '42S02') {
+            throw $error;
+        }
+    }
+    $useRootCatalogOrder = $saveLocalOrder !== null && !isset($localScopes[0]);
     if ($insideMove || $outsideMove) {
         $permission = $pdo->prepare('SELECT requirement_id FROM worker_requirements WHERE id = ? AND worker_id = ? AND position_id = ?');
         $permission->execute([$recordId, $workerId, $positionId]);
@@ -41,8 +63,12 @@ try {
         if (!$requirementId || !current_user_can_document('requisitos.pmi_individual', (int) $requirementId, 'upload')) {
             throw new DomainException('No tiene permiso para organizar este requisito.');
         }
-        if ($insideMove) pmi_requirement_add_to_folder($pdo, (int) $workerId, (int) $positionId, (int) $recordId, (int) $targetId);
-        else pmi_requirement_remove_from_folder($pdo, (int) $workerId, (int) $positionId, (int) $recordId, $targetKind, (int) $targetId, $outsidePlacement);
+        if ($insideMove) {
+            pmi_requirement_add_to_folder($pdo, (int) $workerId, (int) $positionId, (int) $recordId, (int) $targetId, $useRootCatalogOrder);
+        } else {
+            pmi_requirement_remove_from_folder($pdo, (int) $workerId, (int) $positionId, (int) $recordId, $targetKind, (int) $targetId, $outsidePlacement, $useRootCatalogOrder);
+            $saveLocalOrder?->execute([$workerId, $positionId, 0]);
+        }
         $pdo->commit();
         json_response($insideMove ? ['ok' => true, 'folder_id' => (int) $targetId] : ['ok' => true]);
     }
@@ -63,14 +89,16 @@ try {
         $foldersStmt->execute([$workerId, $positionId]);
         $topLevel = [];
         foreach ($foldersStmt as $row) $topLevel[] = ['kind' => 'folder', 'id' => (int) $row['id'], 'sort_order' => (int) $row['sort_order']];
-        $recordsStmt = $pdo->prepare('SELECT wr.id, wr.sort_order FROM worker_requirements wr LEFT JOIN pmi_requirement_folder_items fi ON fi.requirement_record_id = wr.id JOIN requirements_catalog rc ON rc.id = wr.requirement_id WHERE wr.worker_id = ? AND wr.position_id = ? AND fi.folder_id IS NULL ORDER BY CASE WHEN wr.sort_order = 0 THEN 2147483647 ELSE wr.sort_order END, rc.name, wr.id FOR UPDATE');
+        $catalogOrder = $useRootCatalogOrder ? 'CASE WHEN rc.status = 1 THEN rc.pmi_sort_order ELSE 0 END' : '0';
+        $recordsStmt = $pdo->prepare("SELECT wr.id, wr.sort_order, $catalogOrder AS catalog_order FROM worker_requirements wr LEFT JOIN pmi_requirement_folder_items fi ON fi.requirement_record_id = wr.id JOIN requirements_catalog rc ON rc.id = wr.requirement_id WHERE wr.worker_id = ? AND wr.position_id = ? AND fi.folder_id IS NULL ORDER BY CASE WHEN wr.sort_order = 0 THEN 2147483647 ELSE wr.sort_order END, rc.name, wr.id FOR UPDATE");
         $recordsStmt->execute([$workerId, $positionId]);
-        foreach ($recordsStmt as $row) $topLevel[] = ['kind' => 'record', 'id' => (int) $row['id'], 'sort_order' => (int) $row['sort_order']];
+        foreach ($recordsStmt as $row) $topLevel[] = ['kind' => 'record', 'id' => (int) $row['id'], 'sort_order' => (int) $row['sort_order'], 'catalog_order' => (int) $row['catalog_order']];
         usort($topLevel, static function (array $left, array $right): int {
             $leftOrder = $left['sort_order'] ?: PHP_INT_MAX;
             $rightOrder = $right['sort_order'] ?: PHP_INT_MAX;
             return ($leftOrder <=> $rightOrder) ?: ($left['kind'] === $right['kind'] ? 0 : ($left['kind'] === 'folder' ? -1 : 1));
         });
+        $topLevel = pmi_order_catalog_records($topLevel);
         $index = null;
         foreach ($topLevel as $offset => $item) {
             if ($item['kind'] === $kind && $item['id'] === (int) $recordId) { $index = $offset; break; }
@@ -85,12 +113,7 @@ try {
         $parkSeparator = $pdo->prepare('UPDATE pmi_requirement_separators SET after_item_id = ? WHERE id = ?');
         foreach ($separators as $offset => $separator) $parkSeparator->execute([4294967295 - $offset, (int) $separator['id']]);
         $topLevel = pmi_order_insert($topLevel, $index, $other);
-        $updateFolder = $pdo->prepare('UPDATE pmi_requirement_folders SET sort_order = ? WHERE id = ? AND worker_id = ? AND position_id = ?');
-        $updateRecord = $pdo->prepare('UPDATE worker_requirements SET sort_order = ? WHERE id = ? AND worker_id = ? AND position_id = ?');
-        foreach ($topLevel as $offset => $item) {
-            if ($item['kind'] === 'folder') $updateFolder->execute([$offset + 1, $item['id'], $workerId, $positionId]);
-            else $updateRecord->execute([$offset + 1, $item['id'], $workerId, $positionId]);
-        }
+        pmi_requirement_write_root_order($pdo, (int) $workerId, (int) $positionId, $topLevel);
         $moveSeparator = $pdo->prepare('UPDATE pmi_requirement_separators SET scope_type = ?, after_item_id = ? WHERE id = ?');
         foreach ($separators as $separator) {
             $anchor = ['kind' => $separator['scope_type'] === 'folders' ? 'folder' : 'record', 'id' => (int) $separator['after_item_id']];
@@ -99,10 +122,14 @@ try {
             }
             $moveSeparator->execute([$anchor['kind'] === 'folder' ? 'folders' : 'ungrouped', $anchor['id'], (int) $separator['id']]);
         }
+        $saveLocalOrder?->execute([$workerId, $positionId, 0]);
         $pdo->commit();
         json_response(['ok' => true]);
     } else {
-        $stmt = $pdo->prepare('SELECT wr.id FROM pmi_requirement_folder_items fi JOIN worker_requirements wr ON wr.id = fi.requirement_record_id JOIN requirements_catalog rc ON rc.id = wr.requirement_id WHERE fi.folder_id = ? AND wr.worker_id = ? AND wr.position_id = ? ORDER BY CASE WHEN fi.sort_order = 0 THEN 2147483647 ELSE fi.sort_order END, rc.name, wr.id FOR UPDATE');
+        $catalogOrder = $saveLocalOrder !== null && !isset($localScopes[(int) $folderId])
+            ? 'CASE WHEN rc.status = 1 AND rc.pmi_sort_order > 0 THEN rc.pmi_sort_order ELSE 2147483647 END, '
+            : '';
+        $stmt = $pdo->prepare("SELECT wr.id FROM pmi_requirement_folder_items fi JOIN worker_requirements wr ON wr.id = fi.requirement_record_id JOIN requirements_catalog rc ON rc.id = wr.requirement_id WHERE fi.folder_id = ? AND wr.worker_id = ? AND wr.position_id = ? ORDER BY {$catalogOrder}CASE WHEN fi.sort_order = 0 THEN 2147483647 ELSE fi.sort_order END, rc.name, wr.id FOR UPDATE");
         $stmt->execute([(int) $folderId, $workerId, $positionId]);
         $update = $pdo->prepare('UPDATE pmi_requirement_folder_items SET sort_order = ? WHERE requirement_record_id = ? AND folder_id = ?');
         $ids = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN));
@@ -137,9 +164,17 @@ try {
             $moveSeparator->execute([$newAnchor, (int) $separator['id']]);
         }
     }
+    $saveLocalOrder?->execute([$workerId, $positionId, (int) $folderId]);
     $pdo->commit();
     json_response(['ok' => true]);
 } catch (Throwable $e) {
     if ($pdo->inTransaction()) $pdo->rollBack();
+    if ($restoreCatalogOrder && $e instanceof PDOException) {
+        if (in_array((string) $e->getCode(), ['42S02', '42S22'], true)) {
+            json_response(['ok' => false, 'message' => 'Falta instalar la actualización del orden de requisitos.'], 503);
+        }
+        error_log('Restaurar orden PMI: ' . $e->getCode());
+        json_response(['ok' => false, 'message' => 'No se pudo restaurar el orden de requisitos.'], 500);
+    }
     json_response(['ok' => false, 'message' => $e->getMessage()], 400);
 }

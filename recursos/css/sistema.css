@@ -1456,6 +1456,34 @@ body {
 .attendance-matrix .matrix-rest-justified > span { background: #168a4c; }
 .attendance-matrix .matrix-holiday > span { background: #0891b2; }
 .attendance-matrix .matrix-non-working > span { background: #78716c; }
+.attendance-matrix .matrix-worked-non-working,
+.attendance-matrix .matrix-worked-holiday {
+    background: #d8f3e3 !important;
+}
+
+.attendance-matrix .matrix-worked-non-working > span,
+.attendance-matrix .matrix-worked-holiday > span,
+.detail-badge-worked-non-working,
+.detail-badge-worked-holiday {
+    background: #00883e;
+    border-radius: 7px;
+    box-shadow: 0 0 0 3px #83d0a3;
+    color: #fff;
+}
+
+.matrix-worked-non-working > span b,
+.detail-badge-worked-non-working b,
+.legend-worked-non-working strong b {
+    color: #1c1917;
+    font-weight: 900;
+}
+
+.matrix-worked-holiday > span b,
+.detail-badge-worked-holiday b,
+.legend-worked-holiday strong b {
+    color: #b5f4ff;
+    font-weight: 900;
+}
 
 .attendance-matrix .matrix-empty > span,
 .attendance-matrix .matrix-day-off > span {
@@ -1744,6 +1772,22 @@ body {
 .attendance-matrix-legend .legend-non-working strong,
 .calendar-event-chip.legend-non-working strong,
 .attendance-report-state.legend-non-working strong { background: #78716c; }
+.attendance-matrix-legend .legend-worked-non-working,
+.attendance-matrix-legend .legend-worked-holiday,
+.attendance-report-state.legend-worked-holiday {
+    background: #83d0a3;
+    border-color: #83d0a3;
+    border-radius: 8px;
+    color: #07351d;
+}
+
+.attendance-matrix-legend .legend-worked-non-working strong,
+.attendance-matrix-legend .legend-worked-holiday strong,
+.attendance-report-state.legend-worked-holiday strong {
+    background: #00883e;
+    border-radius: 6px;
+    color: #fff;
+}
 
 .calendar-legend {
     display: flex;
@@ -6898,10 +6942,7 @@ input[type="checkbox"]:active {
 .attendance-daily-grid .report-design-project{width:110px;min-width:110px;vertical-align:top;color:#123a91;font-size:10px;font-weight:700;overflow-wrap:break-word}
 .attendance-daily-grid .report-daily-project{width:100%;min-width:82px;max-width:125px;padding:3px 2px;border:1px solid #c8d9f1;border-radius:4px;background:#fff;color:#123a91;font-size:10px;font-weight:600;cursor:pointer}
 .attendance-daily-grid .report-daily-project:disabled{opacity:.65;cursor:wait}
-.individual-report-table.attendance-daily-grid .report-result-select{position:relative;cursor:pointer;margin:0}
-.attendance-daily-grid .report-result-select .report-daily-result{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
-.attendance-daily-grid .report-result-select:focus-within{outline:2px solid #2563eb;outline-offset:2px}
-.attendance-daily-grid .report-result-select:has(.report-daily-result:disabled){opacity:.65;cursor:wait}
+
 .attendance-daily-grid .report-overtime-cell {
     min-width: 85px;
 }
@@ -7717,19 +7758,54 @@ input[type="checkbox"]:active {
 .attendance-history-reason{padding:8px 12px;color:#64748b;font-size:.75rem;border-top:1px solid #e5ebf3}
 .attendance-hour-panels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
 .attendance-hour-panels .attendance-hour-purchases{min-width:0;margin:0}
-.attendance-hour-panels .attendance-hour-action-buttons{flex-wrap:wrap;gap:6px}
-.attendance-hour-panels .attendance-hour-action-buttons .btn{padding:7px 9px;font-size:.75rem}
+.attendance-hour-panel-header{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.attendance-hour-panel-header>div:first-child{flex:1 0 auto;line-height:1.3;white-space:nowrap}
+.attendance-hour-panel-header strong,.attendance-report-controls :is(.report-early-overtime-toolbar,.report-worked-double-copy) strong{display:block;font-size:.7rem}
+.attendance-hour-panel-header .small,.attendance-report-controls :is(.report-early-overtime-toolbar,.report-worked-double-copy) small{font-size:.6rem}
+.attendance-hour-panel-header .attendance-hour-action-buttons{flex-wrap:wrap;gap:5px;margin-inline-start:auto}
+.attendance-hour-panel-header .attendance-hour-action-buttons .btn,
+.attendance-report-controls .report-early-overtime-toolbar .btn,
+.attendance-report-controls .report-worked-double-toolbar .btn {
+    min-height:32px;
+    padding:5px 6px;
+    font-size:.6875rem;
+    line-height:1.15;
+    white-space:nowrap;
+}
 .attendance-hour-panels .attendance-hour-purchases .table{font-size:.64rem;line-height:1.3}
 .attendance-hour-panels .table th,.attendance-hour-panels .table td{padding:.3rem .22rem;vertical-align:middle}
 .attendance-hour-panels .table .btn{padding:.2rem .32rem;font-size:.68rem;line-height:1.2}
 @media(max-width:900px){.attendance-hour-panels{grid-template-columns:1fr}}
 .attendance-report-controls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0;align-items:stretch}
-.attendance-report-controls .report-early-overtime-toolbar,.attendance-report-controls .report-worked-double-toolbar{min-width:0;margin:0;align-items:flex-start;flex-wrap:wrap;align-content:flex-start}
-.attendance-report-controls .report-early-overtime-toolbar>div{width:100%}
-.attendance-report-controls .report-worked-double-copy{flex:1 1 150px}
-.attendance-report-controls .report-worked-double-toolbar{display:grid;grid-template-columns:36px minmax(0,1fr);grid-template-rows:auto 1fr;align-content:stretch}
-.attendance-report-controls .report-worked-double-toolbar .btn{grid-column:1/-1;justify-self:center;align-self:center;margin-top:0}
-.attendance-report-controls .report-early-overtime-toolbar .btn,.attendance-report-controls .report-worked-double-toolbar .btn{max-width:100%;white-space:normal}
+.attendance-report-controls .report-early-overtime-toolbar,.attendance-report-controls .report-worked-double-toolbar {
+    display:grid;
+    grid-template-columns:minmax(0,1fr);
+    grid-template-rows:1fr auto;
+    align-items:start;
+    gap:11px 8px;
+    min-width:0;
+    margin:0;
+    padding:8px 12px;
+    text-align:center;
+}
+.attendance-report-controls :is(.report-early-overtime-toolbar,.report-worked-double-copy) strong {
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    gap:6px;
+    min-height:20px;
+}
+.attendance-report-controls .report-worked-double-icon{flex:0 0 20px;width:20px;height:20px;border-radius:6px;font-size:11px}
+.attendance-report-controls :is(.report-early-overtime-toolbar,.report-worked-double-copy) small[role="status"] {
+    margin-top:3px;
+    line-height:1.35;
+}
+.attendance-report-controls .report-early-overtime-toolbar .btn,.attendance-report-controls .report-worked-double-toolbar .btn {
+    grid-column:1/-1;
+    justify-self:center;
+    max-width:100%;
+    white-space:normal;
+}
 @media(max-width:850px){.attendance-report-controls{grid-template-columns:1fr}}
 #attendanceMatrixDetailModal .attendance-manual-location .select2-selection__rendered{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:37px!important;padding-left:12px!important;padding-right:34px!important;font-size:.84rem}
 #attendanceMatrixDetailModal .attendance-manual-location .select2-selection__arrow{height:37px!important}
@@ -7941,3 +8017,38 @@ input[type="checkbox"]:active {
 .attendance-hour-purchases .overtime-day-mark-column{background:linear-gradient(90deg,#f4fcf7 0%,#e6f7ed 100%)!important;border-left:1px solid #c8ead7;border-right:1px solid #c8ead7}.attendance-hour-purchases thead .overtime-day-mark-column{background:linear-gradient(90deg,#dff4e8 0%,#ccebd9 100%)!important;color:#175a3c;text-align:center}
 .attendance-report-state.legend-rest-justified{background:#ddf8e7;border-color:#43ae72;color:#11653a}.attendance-report-state.legend-rest-justified strong{background:#168a4c}.report-rest-state-cell{white-space:nowrap}.report-rest-file-link,.report-rest-justify-button{display:inline-grid!important;width:26px;height:26px;margin-left:5px;place-items:center;border:1px solid #91d6ad;border-radius:7px;background:#effcf4;color:#13723e;text-decoration:none;vertical-align:middle}.report-rest-file-link:hover,.report-rest-justify-button:hover{border-color:#198754;background:#198754;color:#fff}.report-rest-justify-button{padding:0;border-color:#bdd1e9;background:#f6f9fd;color:#315a8a}.report-rest-justify-button:hover{border-color:#2468e8;background:#2468e8}
 .report-rest-justification-modal{overflow:hidden;border:0;box-shadow:0 22px 55px rgba(16,48,84,.22)}.report-rest-justification-modal .modal-header{border:0;background:linear-gradient(120deg,#f1fbf5,#e6f7ed)}.report-rest-justification-intro{display:flex;gap:11px;align-items:flex-start;margin-bottom:18px;padding:13px;border:1px solid #b8e4ca;border-radius:11px;background:#f1fbf5;color:#16653b}.report-rest-justification-intro>i{display:grid;width:32px;height:32px;flex:0 0 32px;place-items:center;border-radius:9px;background:#1d9854;color:#fff}.report-rest-justification-intro strong,.report-rest-justification-intro span{display:block}.report-rest-justification-intro span{margin-top:3px;font-size:13px;line-height:1.4;color:#407056}.report-rest-current-file{display:inline-flex;align-items:center;gap:3px;margin-top:12px;color:#197143;font-size:13px;font-weight:700;text-decoration:none}.report-rest-current-file:hover{text-decoration:underline}
+
+.individual-report-table.attendance-daily-grid .report-result-select { cursor: pointer; margin: 0; font: inherit; }
+.attendance-daily-grid .report-result-select:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+.attendance-daily-grid .report-result-select:disabled { opacity: .65; cursor: wait; }
+.report-result-menu {
+    position: fixed;
+    z-index: 1045;
+    width: min(18rem, calc(100vw - 16px));
+    max-height: calc(100vh - 16px);
+    overflow: auto;
+    padding: .35rem;
+    border: 1px solid #c8d5e8;
+    border-radius: .55rem;
+    background: #fff;
+    box-shadow: 0 8px 24px rgb(20 45 80 / 18%);
+}
+.report-result-menu button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+    width: 100%;
+    padding: .5rem .65rem;
+    border: 0;
+    border-radius: .35rem;
+    background: transparent;
+    color: #10264a;
+    font-size: .84rem;
+    text-align: left;
+}
+.report-result-menu button[hidden] { display: none; }
+.report-result-menu button:not(:disabled):is(:hover, :focus-visible) { background: #e8f0fd; }
+.report-result-menu button:disabled { color: #687a94; }
+.report-result-menu .report-result-back { justify-content: flex-start; font-weight: 600; }
+.report-result-current { display: block; padding: .45rem .65rem; color: #526680; }

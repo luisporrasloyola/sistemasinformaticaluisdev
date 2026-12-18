@@ -11,6 +11,7 @@ require_role('Administrador');
 verify_csrf($_POST['csrf_token'] ?? null);
 
 $workerId = (int) ($_POST['worker_id'] ?? 0);
+$fromReport = ($_POST['source'] ?? '') === 'report';
 $date = trim((string) ($_POST['mark_date'] ?? ''));
 $type = trim((string) ($_POST['calendar_event_type'] ?? ''));
 $restKind = trim((string) ($_POST['rest_kind'] ?? ''));
@@ -23,12 +24,16 @@ $parsedDate = DateTimeImmutable::createFromFormat('!Y-m-d', $date);
 if ($workerId <= 0 || !$parsedDate || $parsedDate->format('Y-m-d') !== $date
     || !in_array($type, ['vacation', 'rest', 'holiday', 'non_working'], true)
     || ($type === 'rest' && !in_array($restKind, ['hours', 'regime'], true))
-    || ($type === 'holiday' && !in_array($holidayDoubleEnabled, ['0', '1'], true))
+    || (in_array($type, ['holiday', 'non_working'], true) && !in_array($holidayDoubleEnabled, ['0', '1'], true))
     || $reason === '' || mb_strlen($reason) > 500) {
     json_response(['ok' => false, 'message' => 'Revise el trabajador, la fecha, el tipo y la observación.'], 422);
 }
 if ($date >= date('Y-m-d')) {
     json_response(['ok' => false, 'message' => 'El calendario de asistencia solo puede corregirse en fechas anteriores.'], 409);
+}
+if ($fromReport) {
+    require_module_access('control_personal.reporte_asistencias');
+    require_once __DIR__ . '/../../includes/attendance_report_data.php';
 }
 
 $name = match ($type) {
@@ -41,6 +46,15 @@ $name = match ($type) {
 $pdo = db();
 try {
     $pdo->beginTransaction();
+    if ($fromReport) {
+        attendance_report_assert_range_editable($workerId, $date, $date, $pdo, true);
+        $row = attendance_report_build($date, $date, $workerId)['individual_rows'][0] ?? null;
+        if (!$row || !empty($row['calendar_event_type']) || !empty($row['purchased_day']) || !empty($row['extra_day'])
+            || ($row['labor_regime'] ?? 'regular') !== 'regular'
+            || !in_array($row['state_key'], ['attended', 'late', 'early_exit', 'late_early_exit', 'absent', 'incomplete'], true)) {
+            throw new DomainException('Esta jornada no admite cambios de calendario desde el reporte. Revísela en el dashboard.');
+        }
+    }
     attendance_report_reopen_for_correction($pdo, $workerId, $date, $date, $reason, (int) (current_user()['id'] ?? 0) ?: null);
 
     $worker = $pdo->prepare('SELECT id, company_id FROM workers WHERE id = :id LIMIT 1');
@@ -59,7 +73,9 @@ try {
     $hasAdministrativeAbsence = (bool) $absence->fetchColumn();
     if ($current && (string) $current['event_type'] === $type
         && ($type !== 'rest' || (string) $current['name'] === $name)
+        && ($type !== 'non_working' || isset($current['non_working_double_enabled']))
         && !$hasAdministrativeAbsence) {
+        if ($type === 'non_working') attendance_calendar_save_non_working_double($pdo, (int) $current['id'], $holidayDoubleEnabled === '1');
         if ($type === 'holiday') {
             $saveDouble = $pdo->prepare('INSERT INTO attendance_holiday_double_overrides
                 (worker_id, work_date, double_enabled, changed_by_user_id)
@@ -88,6 +104,8 @@ try {
         'date' => $date, 'end_date' => $date, 'type' => $type, 'name' => $name,
         'worker' => $workerId, 'actor' => (int) (current_user()['id'] ?? 0) ?: null,
     ]);
+
+    if ($type === 'non_working') attendance_calendar_save_non_working_double($pdo, (int) $pdo->lastInsertId(), $holidayDoubleEnabled === '1');
 
     // Una falta administrativa previa no debe ocultar el nuevo día de calendario.
     $clearAbsence = $pdo->prepare('DELETE FROM attendance_manual_day_overrides WHERE worker_id = :worker AND mark_date = :date');

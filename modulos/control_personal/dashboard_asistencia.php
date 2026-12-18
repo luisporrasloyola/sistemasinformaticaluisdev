@@ -238,6 +238,7 @@ $stmt = db()->prepare("SELECT
         am.assignment_id AS mark_assignment_id,
         am.mark_type,
         am.mark_time,
+        am.marked_at,
         am.schedule_id AS mark_schedule_id,
         am.project_id AS mark_project_id,
         am.final_status,
@@ -291,6 +292,7 @@ foreach ($stmt->fetchAll() as $row) {
         if ($markType !== 'entrada' || !$hasExtremeMark) {
             $matrixRows[$workerId]['days'][$markDate][$markType] = [
                 'time' => cp_time($row['mark_time'] ?? null),
+                'marked_at' => (string) ($row['marked_at'] ?? ''),
                 'status' => (string) ($row['final_status'] ?? ''),
                 'administrative' => ($row['location_status'] ?? '') === 'registro_administrativo',
                 'location' => (string) ($row['location_name'] ?? ''),
@@ -440,7 +442,7 @@ foreach ($dashboardSegmentPairs as $segmentWorkerId => $days) {
         $absence = !$event && isset($manualDayOverrides[(int) $segmentWorkerId][$segmentDate]);
         $eventType = (string) ($event['event_type'] ?? '');
         $cycle = $laborCycleDates[(int) $segmentWorkerId][$segmentDate]['cycle'] ?? null;
-        if ($absence || (attendance_calendar_overrides_marks($eventType) && !($cycle && $eventType === 'rest'))) continue;
+        if ($absence || (attendance_calendar_overrides_marks($eventType, $event) && !($cycle && $eventType === 'rest'))) continue;
         foreach ($pairs as $pair) {
             $entryId = (int) ($pair['entry_mark_id'] ?? 0);
             if (!$entryId) continue;
@@ -548,10 +550,10 @@ foreach ($matrixRows as $workerId => $worker) {
         $manualAbsence = !$calendarEvent && isset($manualDayOverrides[$workerId][$cellDate]);
         $summaryCycle = $laborCycleDates[$workerId][$cellDate]['cycle'] ?? null;
         $summaryEventType = (string) ($calendarEvent['event_type'] ?? '');
-        if ($manualAbsence || (attendance_calendar_overrides_marks($summaryEventType)
+        if ($manualAbsence || (attendance_calendar_overrides_marks($summaryEventType, $calendarEvent)
             && !($summaryCycle && $summaryEventType === 'rest'))) { $entry = null; $exit = null; }
         $segmentWorked = !$manualAbsence
-            && (!attendance_calendar_overrides_marks($summaryEventType) || ($summaryCycle && $summaryEventType === 'rest'))
+            && (!attendance_calendar_overrides_marks($summaryEventType, $calendarEvent) || ($summaryCycle && $summaryEventType === 'rest'))
             && (int) ($dashboardSegmentTotals[$workerId][$cellDate]['gross_minutes'] ?? 0) > 0;
         $weekdayNumber = (int) date('N', strtotime($cellDate));
         $markedAssignmentId = (int) ($entry['assignment_id'] ?? $exit['assignment_id'] ?? 0);
@@ -776,6 +778,8 @@ document.addEventListener('DOMContentLoaded', () => {
         <span class="legend-rest"><strong>D</strong> Descanso</span>
         <span class="legend-rest-justified"><strong>DJ</strong> Descanso justificado</span>
         <span class="legend-holiday"><strong>FER</strong> Feriado</span>
+        <span class="legend-worked-holiday"><strong>A-<b>FER</b></strong> Trabajo en feriado</span>
+        <span class="legend-worked-non-working"><strong>A-<b>NL</b></strong> Trabajo en día no laborable</span>
         <span class="legend-mobilization"><strong>M</strong> Movilización</span>
         <span class="legend-non-working"><strong>NL</strong> No laborable</span>
     </div>
@@ -815,13 +819,13 @@ document.addEventListener('DOMContentLoaded', () => {
                         $manualAbsence = $manualOverride !== null;
                         $cellCycle = $laborCycleDates[(int) $worker['worker_id']][$cellDate]['cycle'] ?? null;
                         $cellEventType = (string) ($calendarEvent['event_type'] ?? '');
-                        if ($manualAbsence || (attendance_calendar_overrides_marks($cellEventType)
+                        if ($manualAbsence || (attendance_calendar_overrides_marks($cellEventType, $calendarEvent)
                             && !($cellCycle && $cellEventType === 'rest'))) { $entry = null; $exit = null; }
                         $segmentWorked = !$manualAbsence
-                            && (!attendance_calendar_overrides_marks($cellEventType) || ($cellCycle && $cellEventType === 'rest'))
+                            && (!attendance_calendar_overrides_marks($cellEventType, $calendarEvent) || ($cellCycle && $cellEventType === 'rest'))
                             && (int) ($dashboardSegmentTotals[(int) $worker['worker_id']][$cellDate]['gross_minutes'] ?? 0) > 0;
                         $cellPairs = !$manualAbsence
-                            && (!attendance_calendar_overrides_marks($cellEventType) || ($cellCycle && $cellEventType === 'rest'))
+                            && (!attendance_calendar_overrides_marks($cellEventType, $calendarEvent) || ($cellCycle && $cellEventType === 'rest'))
                             ? ($dashboardSegmentPairs[(int) $worker['worker_id']][$cellDate] ?? []) : [];
                         // Solo los datos que usa el modal: no repetir horarios ni estados internos en el HTML.
                         $cellPairDetails = array_map(static fn(array $pair): array => array_intersect_key($pair, array_flip([
@@ -913,6 +917,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             $attendanceLabel = 'Descanso justificado';
                         }
                         $baseAttendanceCode = $attendanceCode;
+                        $editableNonWorking = $calendarEventType === 'non_working' && isset($calendarEvent['non_working_double_enabled']);
                         $extraDayNumber = (int) ($extraDaysByWorkerDate[(int) $worker['worker_id']][$cellDate] ?? 0);
                         $isExtraDay = $extraDayNumber > 0 && ($entry || $exit || $segmentWorked) && !$manualAbsence
                             && $calendarEventType === '';
@@ -945,6 +950,15 @@ document.addEventListener('DOMContentLoaded', () => {
                                 $isMobilization = isset($mobilizationProjectIds[(int) ($lastMark['project_id'] ?? 0)]);
                             }
                         }
+                        if ($calendarEventType === 'holiday') {
+                            $attendanceCode = attendance_calendar_worked_on_date($entry, $exit, $segmentWorked) ? 'A-FER' : 'FER';
+                            $attendanceLabel = $attendanceCode === 'A-FER' ? 'Trabajo en feriado' : 'Feriado';
+                            $isMobilization = false;
+                        } elseif ($editableNonWorking) {
+                            $attendanceCode = attendance_calendar_worked_on_date($entry, $exit, $segmentWorked) ? 'A-NL' : 'NL';
+                            $attendanceLabel = $attendanceCode === 'A-NL' ? 'Trabajo en día no laborable' : 'No laborable';
+                            $isMobilization = false;
+                        }
                         if ($isMobilization) {
                             $attendanceCode = 'M';
                             $attendanceLabel = 'Movilización';
@@ -961,6 +975,8 @@ document.addEventListener('DOMContentLoaded', () => {
                             'ASA' => 'matrix-early-exit',
                             'ATSA' => 'matrix-attendance-critical',
                             'A' => 'matrix-ok',
+                            'A-FER' => 'matrix-worked-holiday',
+                            'A-NL' => 'matrix-worked-non-working',
                             'DJ' => 'matrix-rest-justified',
                             default => match ($calendarEventType) {
                                 'vacation' => 'matrix-vacation',
@@ -1050,9 +1066,10 @@ document.addEventListener('DOMContentLoaded', () => {
                             data-marked-schedule-label="<?= e($markedScheduleLabel) ?>"
                             data-marked-project-id="<?= $markedProjectId ?>"
                             data-calendar-type="<?= e($calendarEventType) ?>"
+                            data-non-working-editable="<?= $editableNonWorking ? '1' : '0' ?>"
                             data-labor-regime="<?= $laborCycle ? '21x7' : 'regular' ?>"
                             data-labor-cycle-code="<?= e((string) ($laborCycle['code'] ?? '')) ?>"
-                            data-holiday-double-enabled="<?= isset($holidayDoubleDisabled[(int) $worker['worker_id']][$cellDate]) ? '0' : '1' ?>"
+                            data-holiday-double-enabled="<?= ($editableNonWorking ? !(bool) $calendarEvent['non_working_double_enabled'] : isset($holidayDoubleDisabled[(int) $worker['worker_id']][$cellDate])) ? '0' : '1' ?>"
                             data-calendar-name="<?= e((string) ($calendarEvent['name'] ?? '')) ?>"
                             data-entry-project-id="<?= (int) ($entry['project_id'] ?? 0) ?>"
                             data-daily-project-id="<?= e(array_key_exists($cellDate, $dailyProjectOverrides[(int) $worker['worker_id']] ?? []) ? (string) $dailyProjectOverrides[(int) $worker['worker_id']][$cellDate] : '') ?>"
@@ -1068,7 +1085,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             data-incidents="<?= e($detailIncidents) ?>"
                             aria-label="Ver detalle de <?= e($worker['name']) ?> del <?= e(date('d/m/Y', strtotime($cellDate))) ?>">
                             <?php if ($attendanceCode !== ''): ?>
-                                <span title="<?= e(strip_tags($attendanceLabel)) ?>"><?= e($attendanceCode) ?></span>
+                                <span title="<?= e(strip_tags($attendanceLabel)) ?>"><?php if (in_array($attendanceCode, ['A-FER', 'A-NL'], true)): ?>A-<b><?= e(substr($attendanceCode, 2)) ?></b><?php else: ?><?= e($attendanceCode) ?><?php endif; ?></span>
                             <?php elseif ($isNonWorkingDay): ?>
                                 <span title="<?= e($detailIncidents) ?>"><?= e(attendance_calendar_event_abbreviation($calendarEventType)) ?></span>
                             <?php elseif (!$isAssignedPeriod): ?>
@@ -1246,7 +1263,8 @@ document.addEventListener('DOMContentLoaded', () => {
                                     <option value="regime">Régimen laboral</option>
                                 </select>
                             </div>
-                            <small class="text-muted d-block mt-2">Puede guardar FER con sus marcaciones y calcular horas y extras sin marcar «Asistió». Si elige una opción «Asistió», se mostrará ese resultado de asistencia. Los demás días especiales se aplican a fechas sin marcaciones.</small>
+                            <small class="text-muted mt-2" id="matrixCalendarHint">El feriado muestra A-FER cuando hay trabajo registrado. Los demás feriados muestran FER.</small>
+                            <small class="text-muted mt-2 d-none" id="matrixNonWorkingHint">Complete la entrada y la salida para mostrar A-NL. Si no hay trabajo registrado, se muestra NL.</small>
                         </div>
                         <div class="attendance-manual-fields">
                             <div class="attendance-manual-schedule"><div class="attendance-exit-label"><label class="form-label" for="matrixManualScheduleSelect">Horario de la marcación</label><button class="btn btn-outline-primary btn-sm d-none" type="button" id="matrixPermitScheduleEdit"><i class="fa-solid fa-pen me-1"></i>Permitir editar</button></div><strong id="matrixManualSchedule">Sin horario registrado</strong><div class="d-none" id="matrixManualScheduleEditor"><select class="form-select select2-searchable" name="schedule_id" id="matrixManualScheduleSelect" data-placeholder="Buscar horario" data-no-results="No se encontraron horarios" required disabled><option value="">Seleccione un horario</option><?php foreach ($markedScheduleLabels as $scheduleId => $labels): ?><option value="<?= (int) $scheduleId ?>" <?= isset($activeScheduleIds[(int) $scheduleId]) ? '' : 'disabled' ?>><?= e($labels[0]) ?></option><?php endforeach; ?></select></div></div>
