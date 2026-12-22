@@ -5357,6 +5357,42 @@ function initMaquinariaDatos() {
             equipmentSelect.dispatchEvent(new Event('change', {bubbles: true}));
         } catch (error) { Swal.fire('Atención', error.message, 'warning'); }
     });
+    const brandSelect = document.getElementById('maquinariaMarca');
+    const currentBrand = brandSelect?.value || '';
+    const brandRequest = async (action, name) => {
+        const body = new FormData();
+        body.append('csrf_token', csrf);
+        body.append('action', action);
+        body.append('name', name);
+        const response = await fetch(`${BASE_URL}/servicios/maquinaria_marcas.php`, {method: 'POST', body});
+        const data = await response.json();
+        if (!response.ok || !data.ok) throw new Error(data.message || 'No se pudo actualizar el catálogo.');
+        return data;
+    };
+    document.getElementById('addMachineBrand')?.addEventListener('click', async () => {
+        const result = await Swal.fire({title: 'Agregar marca', input: 'text', inputLabel: 'Nombre de la marca', inputAttributes: {maxlength: '150'}, showCancelButton: true, confirmButtonText: 'Agregar', cancelButtonText: 'Cancelar', inputValidator: value => value.trim() ? undefined : 'Ingrese el nombre de la marca.'});
+        if (!result.isConfirmed) return;
+        try {
+            const data = await brandRequest('add', result.value.trim());
+            let option = Array.from(brandSelect.options).find(item => item.value === data.name);
+            if (!option) { option = new Option(data.name, data.name); brandSelect.add(option); }
+            delete option.dataset.legacy;
+            brandSelect.value = data.name;
+            brandSelect.dispatchEvent(new Event('change', {bubbles: true}));
+        } catch (error) { Swal.fire('Atención', error.message, 'warning'); }
+    });
+    document.getElementById('deleteMachineBrand')?.addEventListener('click', async () => {
+        const option = brandSelect?.selectedOptions[0];
+        if (!option || !option.value || option.dataset.legacy) { Swal.fire('Atención', 'Seleccione una marca del catálogo.', 'info'); return; }
+        const result = await Swal.fire({title: '¿Eliminar marca?', text: `Se quitará «${option.textContent}» del catálogo. Las maquinarias existentes conservarán su marca.`, icon: 'warning', showCancelButton: true, confirmButtonText: 'Eliminar', cancelButtonText: 'Cancelar', confirmButtonColor: '#d33'});
+        if (!result.isConfirmed) return;
+        try {
+            await brandRequest('delete', option.value);
+            if (option.value === currentBrand) option.dataset.legacy = '1';
+            else { option.remove(); brandSelect.value = ''; }
+            brandSelect.dispatchEvent(new Event('change', {bubbles: true}));
+        } catch (error) { Swal.fire('Atención', error.message, 'warning'); }
+    });
 }
 
 function setMachineCompanyValue(value) {

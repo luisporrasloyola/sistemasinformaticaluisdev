@@ -6,7 +6,7 @@ $id = filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT) ?: 0;
 $machine = null;
 $contacts = [];
 if ($id > 0) {
-    $stmt = db()->prepare('SELECT id, company_id, equipo, capacidad, serie_placa, anio_equipo, foto_path FROM maquinarias WHERE id = ?');
+    $stmt = db()->prepare('SELECT id, company_id, equipo, marca, capacidad, serie_placa, anio_equipo, foto_path FROM maquinarias WHERE id = ?');
     $stmt->execute([$id]);
     $machine = $stmt->fetch();
     if (!$machine) { http_response_code(404); exit('No se encontró la maquinaria.'); }
@@ -17,6 +17,8 @@ if ($id > 0) {
 $companies = db()->query('SELECT id, name FROM companies WHERE status = 1 ORDER BY name')->fetchAll();
 $equipmentTypes = db()->query('SELECT nombre FROM maquinaria_tipos_equipo WHERE activo = 1 ORDER BY nombre')->fetchAll(PDO::FETCH_COLUMN);
 $currentEquipment = (string) ($machine['equipo'] ?? '');
+$brands = db()->query('SELECT nombre FROM maquinaria_marcas WHERE activo = 1 ORDER BY nombre')->fetchAll(PDO::FETCH_COLUMN);
+$currentBrand = (string) ($machine['marca'] ?? '');
 require __DIR__ . '/../../includes/header.php';
 ?>
 <div class="page-title">
@@ -29,7 +31,7 @@ require __DIR__ . '/../../includes/header.php';
     <div class="row g-4">
         <div class="col-lg-8">
             <h2 class="h5 mb-3">Información de la maquinaria</h2>
-            <div class="row g-3">
+            <div class="row gx-3 gy-4">
                 <div class="col-md-6">
                     <div class="d-flex justify-content-between align-items-center mb-1"><label class="form-label mb-0" for="maquinariaEquipo">Equipo</label><div class="d-flex gap-1"><button class="btn btn-sm btn-outline-primary" type="button" id="addMachineType" title="Agregar equipo" aria-label="Agregar equipo"><i class="fa-solid fa-plus"></i></button><button class="btn btn-sm btn-outline-danger" type="button" id="deleteMachineType" title="Eliminar equipo del catálogo" aria-label="Eliminar equipo del catálogo"><i class="fa-solid fa-trash"></i></button></div></div>
                     <select class="form-select" name="equipo" id="maquinariaEquipo" required><option value="">Seleccione un equipo</option><?php if ($currentEquipment !== '' && !in_array($currentEquipment, $equipmentTypes, true)): ?><option value="<?= e($currentEquipment) ?>" selected data-legacy="1"><?= e($currentEquipment) ?></option><?php endif; ?><?php foreach ($equipmentTypes as $equipmentType): ?><option value="<?= e($equipmentType) ?>" <?= $currentEquipment === $equipmentType ? 'selected' : '' ?>><?= e($equipmentType) ?></option><?php endforeach; ?></select>
@@ -57,9 +59,13 @@ require __DIR__ . '/../../includes/header.php';
                     <label class="form-label" for="maquinariaSerie">Serie o Placa</label>
                     <input class="form-control" name="serie_placa" id="maquinariaSerie" value="<?= e($machine['serie_placa'] ?? '') ?>" required maxlength="80">
                 </div>
-                <div class="col-md-6">
+                <div class="col-md-6 d-flex flex-column justify-content-end">
                     <label class="form-label" for="maquinariaAnio">Año del equipo</label>
                     <input class="form-control" type="number" name="anio_equipo" id="maquinariaAnio" value="<?= e((string) ($machine['anio_equipo'] ?? '')) ?>" min="1950" max="2100" required>
+                </div>
+                <div class="col-md-6">
+                    <div class="d-flex justify-content-between align-items-center mb-1"><label class="form-label mb-0" for="maquinariaMarca">Marca</label><div class="d-flex gap-1"><button class="btn btn-sm btn-outline-primary" type="button" id="addMachineBrand" title="Agregar marca" aria-label="Agregar marca"><i class="fa-solid fa-plus"></i></button><button class="btn btn-sm btn-outline-danger" type="button" id="deleteMachineBrand" title="Eliminar marca del catálogo" aria-label="Eliminar marca del catálogo"><i class="fa-solid fa-trash"></i></button></div></div>
+                    <select class="form-select" name="marca" id="maquinariaMarca"><option value="">Seleccione una marca</option><?php if ($currentBrand !== '' && !in_array($currentBrand, $brands, true)): ?><option value="<?= e($currentBrand) ?>" selected data-legacy="1"><?= e($currentBrand) ?></option><?php endif; ?><?php foreach ($brands as $brand): ?><option value="<?= e($brand) ?>" <?= $currentBrand === $brand ? 'selected' : '' ?>><?= e($brand) ?></option><?php endforeach; ?></select>
                 </div>
             </div>
             <div class="d-flex align-items-center justify-content-between mt-4 mb-3">
