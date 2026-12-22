@@ -72,6 +72,29 @@ if ($queries) {
     $stmt->execute($parameters);
     foreach ($stmt->fetchAll() as $record) $groups[$record['fecha'] . '|' . $record['central'] . '|' . $record['turno']][] = $record;
 }
+$equipmentOptions = [];
+// El filtro usa las maquinarias con registros de charla de la central y turno elegidos.
+$equipmentQueries = [];
+$equipmentParameters = [];
+foreach ($selectedSources as $source) {
+    $equipmentQueries[] = "SELECT m.nombre FROM {$source['equipment']} m
+        WHERE m.estado = 1 AND EXISTS (SELECT 1 FROM {$source['charla']} c WHERE c.maquinaria_tipo_id = m.id)"
+        . ($shift === 'ambos' ? '' : ' AND m.turno = ?');
+    if ($shift !== 'ambos') $equipmentParameters[] = $shift;
+}
+if ($equipmentQueries) {
+    $equipmentStmt = db()->prepare(implode(' UNION ', $equipmentQueries));
+    $equipmentStmt->execute($equipmentParameters);
+    foreach ($equipmentStmt->fetchAll(PDO::FETCH_COLUMN) as $name) {
+        $name = trim((string) $name);
+        if ($name !== '') $equipmentOptions[mb_strtolower($name, 'UTF-8')] = $name;
+    }
+}
+natcasesort($equipmentOptions);
+$valuationClients = db()->query("SELECT c.id, c.business_name, c.ruc, cc.name AS contact_name, cc.phone AS contact_phone
+    FROM clients c
+    LEFT JOIN client_contacts cc ON cc.id = (SELECT c2.id FROM client_contacts c2 WHERE c2.client_id = c.id ORDER BY c2.sort_order, c2.id LIMIT 1)
+    ORDER BY c.business_name, c.id")->fetchAll();
 function valuation_input_number(int|float|string $value): string
 {
     $number = (string) $value;
@@ -80,6 +103,15 @@ function valuation_input_number(int|float|string $value): string
 require __DIR__ . '/../../includes/header.php';
 ?>
 <style>
+.valuation-parties{display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin:.75rem 0;padding:1rem 1.1rem;border:1px solid #dbe6f5;border-radius:12px;background:#f8fbff;color:#18375e}
+.valuation-party{min-width:0}.valuation-party+ .valuation-party{border-left:1px solid #dbe6f5;padding-left:1rem}.valuation-party h2{font-size:.85rem;font-weight:700;margin:0 0 .55rem}.valuation-party p{font-size:.8rem;margin:.35rem 0}.valuation-party select{max-width:420px;font-size:.8rem}.valuation-party strong{color:#102b52}
+@media(max-width:640px){.valuation-parties{grid-template-columns:1fr}.valuation-party+ .valuation-party{border-left:0;border-top:1px solid #dbe6f5;padding:.75rem 0 0}}
+.valuation-equipment-bar{display:flex;align-items:center;gap:.75rem 1rem;flex-wrap:wrap;margin: .75rem 0;padding:.7rem .9rem;border:1px solid #e1e8f0;border-radius:10px;background:#fafbfd}
+.valuation-equipment-filters{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap}
+.valuation-equipment-chip{display:inline-flex;align-items:center;justify-content:center;min-height:30px;border:1px solid #d4deeb;border-radius:7px;background:#fff;color:#52647c;font-size:.74rem;font-weight:650;padding:.3rem .7rem;cursor:pointer;transition:background-color .15s,border-color .15s,color .15s}
+.valuation-equipment-chip:hover{border-color:#9cb4d1;background:#f2f6fa;color:#26466c}
+.valuation-equipment-chip[aria-pressed="true"]{background:#e8f0fb;border-color:#9bbbe3;color:#1d4c84}
+.valuation-equipment-chip:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
 .valuation-heading-details{display:flex;align-items:center;gap:1rem;flex-wrap:wrap}
 .valuation-heading-details>p{margin:0}
 .valuation-shifts{display:flex;gap:.5rem;flex-wrap:wrap;margin:0;padding:0;border:0}
@@ -107,6 +139,27 @@ require __DIR__ . '/../../includes/header.php';
 .valuation-period-choice,.valuation-period-fields .valuation-date-field{display:grid;gap:.3rem;margin:0;white-space:nowrap;font-size:.69rem;line-height:1.2;text-transform:uppercase;letter-spacing:.075em;color:#526c91;font-weight:800}
 .valuation-period-form .valuation-period-select{width:145px;min-width:145px}
 .valuation-period-form .btn{flex:none}
+.valuation-toolbar{gap:.5rem;padding:.7rem .8rem}
+.valuation-toolbar-sites{gap:.3rem}
+.valuation-chip{min-height:32px;padding:.35rem .55rem;gap:.3rem;font-size:.72rem}
+.valuation-period-fields{gap:.25rem}
+.valuation-period-form .form-control,.valuation-period-form .form-select,.valuation-period-form .btn{min-height:32px;font-size:.72rem;padding:.3rem .4rem}
+.valuation-period-form .valuation-period-select{width:112px;min-width:112px}
+.valuation-period-range .form-control{width:120px;min-width:120px}
+.valuation-period-fields #valuationMonth{width:145px}
+.valuation-period-choice,.valuation-period-fields .valuation-date-field,.valuation-toolbar-label{font-size:.62rem}
+@media (min-width: 1000px){
+ .valuation-toolbar{flex-wrap:nowrap;align-items:end;gap:.3rem;padding:.55rem}
+ .valuation-toolbar-sites{flex:none}
+ .valuation-toolbar-sites nav{gap:.2rem!important;flex-wrap:nowrap!important}
+ .valuation-chip{font-size:.63rem;padding:.3rem .38rem;gap:.2rem;min-height:30px;white-space:nowrap}
+ .valuation-period-form{flex:1;width:auto}
+ .valuation-period-fields{justify-content:flex-end;gap:.2rem;overflow:visible}
+ .valuation-period-form .form-control,.valuation-period-form .form-select,.valuation-period-form .btn{font-size:.65rem;padding:.25rem .3rem;min-height:30px}
+ .valuation-period-form .valuation-period-select{width:96px;min-width:96px}
+ .valuation-period-range .form-control{width:108px;min-width:108px}
+ .valuation-period-fields #valuationMonth{width:128px}
+}
 .valuation-table-wrap{border:1px solid #dbe4f0;border-radius:12px;overflow:auto}
 .valuation-table{min-width:1680px;margin:0}
 .valuation-table th{padding:.8rem .55rem;font-size:.7rem;line-height:1.3;text-transform:uppercase;letter-spacing:.025em;color:#425575;background:#f5f8fc;border-bottom:1px solid #cbd8e8;white-space:normal;vertical-align:middle}
@@ -122,6 +175,15 @@ require __DIR__ . '/../../includes/header.php';
 .valuation-table .valuation-input:focus{border-color:#2563eb;box-shadow:0 0 0 .2rem rgba(37,99,235,.14)}
 .valuation-table .valuation-discount{width:92px;min-width:92px}
 .valuation-table .valuation-observations{width:180px;min-width:180px;min-height:54px;resize:vertical;font-size:.79rem;background:#fff;border-color:#cad7e8}
+.valuation-table{min-width:1440px}
+.valuation-table th{font-size:.64rem;padding:.65rem .4rem}
+.valuation-table td{font-size:.76rem;padding:.45rem .4rem}
+.valuation-table .valuation-input{width:68px;min-width:68px;height:30px;padding:.25rem .35rem;font-size:.75rem}
+.valuation-table .valuation-cost-edit{width:88px;min-width:88px}
+.valuation-table .valuation-discount{width:78px;min-width:78px}
+.valuation-table .valuation-observations{width:150px;min-width:150px;min-height:46px;font-size:.73rem}
+.valuation-table [data-day-total]{font-size:.85rem}
+.valuation-count{font-size:.67rem}
 .valuation-table .valuation-counted-cell{width:42px;min-width:42px;padding-left:.3rem;padding-right:.3rem;text-align:center}
 .valuation-counted{display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
 .valuation-counted input,.valuation-count-all input{width:1.1rem;height:1.1rem;margin:0;accent-color:#078355;cursor:pointer}
@@ -154,6 +216,38 @@ require __DIR__ . '/../../includes/header.php';
 .valuation-visibility{display:flex;justify-content:flex-end;margin:-.25rem 0 .75rem}
 .valuation-visibility .btn{background:#fff7e6;border-color:#e7b95e;color:#805315;font-weight:700;box-shadow:0 2px 6px rgba(128,83,21,.1)}
 .valuation-visibility .btn:hover,.valuation-visibility .btn:focus-visible{background:#a66b16;border-color:#a66b16;color:#fff}
+.valuation-table .valuation-input.valuation-cost-edit{width:88px;min-width:88px}
+.valuation-table [data-day-total]{font-size:.85rem}
+.valuation-table{min-width:1250px}
+.valuation-table th{font-size:.58rem;line-height:1.15;padding:.48rem .28rem}
+.valuation-table td{font-size:.68rem;padding:.32rem .28rem}
+.valuation-table .valuation-number{width:28px;min-width:28px}
+.valuation-table .valuation-counted-cell{width:31px;min-width:31px}
+.valuation-counted input,.valuation-count-all input{width:.9rem;height:.9rem}
+.valuation-table .valuation-input{width:55px;min-width:55px;height:27px;padding:.2rem .25rem;font-size:.68rem}
+.valuation-table .valuation-input.valuation-cost-edit{width:72px;min-width:72px}
+.valuation-table .valuation-discount{width:65px;min-width:65px}
+.valuation-table .valuation-observations{width:125px;min-width:125px;min-height:38px;font-size:.68rem}
+.valuation-table [data-day-total]{font-size:.75rem}
+.valuation-table .valuation-date-row td{padding:.4rem .45rem}
+.valuation-count{font-size:.62rem;padding:.08rem .4rem}
+.valuation-table{min-width:1130px}
+.valuation-table th{font-size:.55rem;padding:.4rem .2rem}
+.valuation-table td{font-size:.64rem;padding:.27rem .2rem}
+.valuation-table .valuation-input{width:49px;min-width:49px;height:25px;font-size:.64rem}
+.valuation-table .valuation-input.valuation-cost-edit{width:65px;min-width:65px}
+.valuation-table .valuation-discount{width:58px;min-width:58px}
+.valuation-table .valuation-observations{width:110px;min-width:110px;min-height:35px;font-size:.64rem}
+.valuation-table [data-day-total]{font-size:.7rem}
+.valuation-table .valuation-input{width:76px;min-width:76px;font-variant-numeric:tabular-nums}
+.valuation-table .valuation-input.valuation-cost-edit{width:92px;min-width:92px}
+.valuation-table .valuation-input.valuation-discount{width:80px;min-width:80px}
+.valuation-table thead th{font-size:.5rem;line-height:1.08;padding:.3rem .18rem;letter-spacing:0}
+.valuation-table .valuation-date-row td:nth-child(3){padding:.35rem .2rem}
+.valuation-date-label{display:flex;align-items:center;justify-content:flex-start;gap:.35rem;min-height:22px;white-space:nowrap;position:relative;left:-24px}
+.valuation-date-label i{width:12px;flex:0 0 12px;text-align:center}
+.valuation-date-label>span:not(.valuation-count){min-width:68px;font-variant-numeric:tabular-nums}
+.valuation-date-label .valuation-count{min-height:19px;display:inline-flex;align-items:center;line-height:1;padding:.1rem .4rem}
 @media(max-width:640px){.valuation-toolbar{align-items:stretch;padding:.85rem}.valuation-period-form{width:100%}.valuation-total{padding:.85rem;gap:.5rem}.valuation-total-amount{font-size:1.15rem}}
 </style>
 <div class="page-title"><div><h1>Valorizaciones</h1><div class="valuation-heading-details"><p>Costos diarios según Charla preoperacional.</p>
@@ -163,7 +257,7 @@ require __DIR__ . '/../../includes/header.php';
         <label class="valuation-shift-choice" for="valuationBothShifts"><input type="radio" id="valuationBothShifts" name="turno" value="ambos" form="valuationPeriodForm"<?= $shift === 'ambos' ? ' checked' : '' ?>>Ambos turnos</label>
     </fieldset>
 </div></div></div>
-<section class="work-panel" id="valuationPanel">
+<section class="work-panel" id="valuationPanel" data-period-start="<?= e($start) ?>" data-period-end="<?= e($end) ?>">
     <div class="valuation-toolbar mb-3">
         <div class="valuation-toolbar-sites"><span class="valuation-toolbar-label">Central térmica</span><nav class="d-flex gap-2 flex-wrap" aria-label="Central térmica">
             <a class="valuation-chip valuation-chip--ventanilla<?= $site === 'ventanilla' ? ' is-active' : '' ?>" href="?<?= e(http_build_query(['sede' => 'ventanilla'] + $chipFilter)) ?>"<?= $site === 'ventanilla' ? ' aria-current="page"' : '' ?>><i class="fa-solid fa-industry" aria-hidden="true"></i>Ventanilla</a>
@@ -181,11 +275,47 @@ require __DIR__ . '/../../includes/header.php';
                     <label class="valuation-date-field" for="valuationTo">Hasta <input class="form-control" type="date" id="valuationTo" name="hasta" value="<?= e($dateTo) ?>"<?= $periodMode === 'mes' ? ' disabled' : ' required' ?>></label>
                 </div>
                 <button class="btn btn-outline-primary" type="submit">Ver</button>
-                <?php if ($shift !== 'noche' || $groups): ?><a class="btn btn-outline-success" href="<?= e(APP_URL . '/servicios/empresa_maquirenta/descargar_valorizaciones_excel.php?' . http_build_query(['sede' => $site] + $chipFilter)) ?>" aria-label="Descargar valorizaciones visibles en Excel" title="Descargar valorizaciones visibles en Excel"><i class="fa-solid fa-file-excel" aria-hidden="true"></i> Excel</a><?php else: ?><span class="btn btn-outline-success disabled" aria-disabled="true" title="Turno Noche aún no tiene registros"><i class="fa-solid fa-file-excel" aria-hidden="true"></i> Excel</span><?php endif; ?>
+                <button class="btn btn-primary" type="button" id="valuationPdf" data-site="<?= e($site) ?>" <?= $groups ? '' : 'disabled' ?>><i class="fa-solid fa-file-pdf" aria-hidden="true"></i> PDF Interno</button>
+                <button class="btn btn-outline-primary" type="button" id="valuationClientPdf" data-site="<?= e($site) ?>" <?= $groups ? '' : 'disabled' ?>><i class="fa-solid fa-file-pdf" aria-hidden="true"></i> PDF Cliente</button>
+                <?php if ($shift !== 'noche' || $groups): ?><a class="btn btn-outline-success" href="<?= e(APP_URL . '/servicios/empresa_maquirenta/descargar_valorizaciones_excel.php?' . http_build_query(['sede' => $site] + $chipFilter)) ?>" aria-label="Descargar valorizaciones visibles en Excel" title="Descargar valorizaciones visibles en Excel"><i class="fa-solid fa-file-excel" aria-hidden="true"></i></a><?php else: ?><span class="btn btn-outline-success disabled" aria-disabled="true" aria-label="Excel no disponible" title="Turno Noche aún no tiene registros"><i class="fa-solid fa-file-excel" aria-hidden="true"></i></span><?php endif; ?>
             </div>
         </form>
     </div>
     <?php if ($filterError !== ''): ?><div class="alert alert-warning py-2" role="alert"><?= e($filterError) ?> Se muestra el mes seleccionado.</div><?php endif; ?>
+    <?php if ($equipmentOptions): ?>
+    <div class="valuation-equipment-bar">
+        <div class="valuation-equipment-filters" id="valuationEquipmentFilter" role="group" aria-label="Filtrar por maquinaria">
+            <button type="button" class="valuation-equipment-chip" data-equipment-filter="" aria-pressed="true">Todas las maquinarias</button>
+            <?php foreach ($equipmentOptions as $equipment): ?><button type="button" class="valuation-equipment-chip" data-equipment-filter="<?= e($equipment) ?>" aria-pressed="false"><?= e($equipment) ?></button><?php endforeach; ?>
+        </div>
+    </div>
+    <?php endif; ?>
+    <div class="valuation-parties">
+        <div class="valuation-party">
+            <h2>Cliente</h2>
+            <label class="visually-hidden" for="valuationClient">Seleccionar cliente</label>
+            <select class="form-select form-select-sm" id="valuationClient">
+                <option value="">Seleccione un cliente</option>
+                <?php foreach ($valuationClients as $client): ?>
+                    <option value="<?= (int) $client['id'] ?>" data-ruc="<?= e((string) ($client['ruc'] ?? '')) ?>" data-contact="<?= e(trim((string) ($client['contact_name'] ?? ''))) ?>" data-phone="<?= e(trim((string) ($client['contact_phone'] ?? ''))) ?>"><?= e((string) $client['business_name']) ?></option>
+                <?php endforeach; ?>
+            </select>
+            <p><strong>RUC:</strong> <span id="valuationClientRuc">—</span></p>
+            <p><strong>Contacto:</strong> <span id="valuationClientContact">—</span></p>
+        </div>
+        <div class="valuation-party">
+            <h2>Proveedor</h2>
+            <p><strong>LIFE EQUIPOS INDUSTRIALES SAC</strong></p>
+            <p><strong>RUC:</strong> 20603633441</p>
+        </div>
+    </div>
+    <script>
+    document.getElementById('valuationClient').addEventListener('change', function () {
+        const option = this.selectedOptions[0];
+        document.getElementById('valuationClientRuc').textContent = option.dataset.ruc || '—';
+        document.getElementById('valuationClientContact').textContent = [option.dataset.contact, option.dataset.phone].filter(Boolean).join(' · ') || '—';
+    });
+    </script>
     <?php if (is_admin()): ?>
     <div class="valuation-visibility"><a class="btn btn-sm btn-outline-secondary" href="?<?= e(http_build_query(['sede' => $site] + array_diff_key($chipFilter, ['mostrar_excluidos' => true]) + ($showExcluded ? [] : ['mostrar_excluidos' => '1']))) ?>"><?= $showExcluded ? 'Ocultar desactivados' : 'Mostrar desactivados' ?></a></div>
     <?php endif; ?>
@@ -218,7 +348,7 @@ require __DIR__ . '/../../includes/header.php';
                     : (str_contains($equipmentName, 'tijeral') ? 80 : 125);
                 $blocked = (int) $record['bloqueado'] === 1;
             ?>
-            <tr class="valuation-equipment valuation-group-<?= $groupTone ?><?= $blocked ? ' is-blocked' : '' ?>" data-site="<?= $record['central'] === 'Santa Rosa' ? 'santa_rosa' : 'ventanilla' ?>" data-group="<?= e($groupKey) ?>" data-source-id="<?= (int) $record['id'] ?>">
+            <tr class="valuation-equipment valuation-group-<?= $groupTone ?><?= $blocked ? ' is-blocked' : '' ?>" data-equipment="<?= e($record['equipo']) ?>" data-site="<?= $record['central'] === 'Santa Rosa' ? 'santa_rosa' : 'ventanilla' ?>" data-group="<?= e($groupKey) ?>" data-source-id="<?= (int) $record['id'] ?>">
                 <td class="valuation-number"><?= ++$rowNumber ?></td><td class="valuation-counted-cell"><label class="valuation-counted"><input type="checkbox" data-counted <?= $blocked ? '' : 'checked' ?> aria-label="Contabilizar <?= e($record['equipo']) ?> del <?= e($displayDate) ?> en <?= e($record['central']) ?>" title="<?= $blocked ? 'Excluido: marcar para contabilizar' : 'Incluido: desmarcar para excluir' ?>"></label></td><td><?= e($displayDate) ?></td><td class="fw-semibold"><?= e($record['equipo']) ?></td><td><?= e($record['registrado_por']) ?></td>
                 <td><input class="form-control form-control-sm valuation-input" type="number" min="0" max="999999.99" step="0.01" value="<?= $record['movilizacion_desmovilizacion'] === null ? '' : e(valuation_input_number($record['movilizacion_desmovilizacion'])) ?>" data-mobilization aria-label="Movilización y Desmovilización de <?= e($record['equipo']) ?> el <?= e($displayDate) ?>" <?= $blocked ? 'disabled' : '' ?>></td>
                 <td><input class="form-control form-control-sm valuation-input" type="number" min="0" max="24" step="0.25" value="<?= e(valuation_input_number($record['horas_trabajo'] ?? 8)) ?>" data-hours aria-label="Horas de <?= e($record['equipo']) ?> el <?= e($displayDate) ?>" <?= $blocked ? 'disabled' : '' ?>></td>
@@ -234,6 +364,8 @@ require __DIR__ . '/../../includes/header.php';
     <div class="valuation-save-status mt-2" id="valuationSaveStatus" role="status" aria-live="polite"></div>
     <?php endif; ?>
 </section>
+<script type="module" src="<?= e(APP_URL . '/recursos/js/maquirenta_valorizaciones_pdf.js') ?>"></script>
+<script type="module" src="<?= e(APP_URL . '/recursos/js/maquirenta_valorizaciones_cliente_pdf.js') ?>"></script>
 <script>
 (() => {
     document.querySelectorAll('.valuation-shifts input[name="turno"]').forEach(input => input.addEventListener('change', () => {
@@ -243,6 +375,39 @@ require __DIR__ . '/../../includes/header.php';
         window.location.assign(url.href);
     }));
     const panel = document.getElementById('valuationPanel');
+    const equipmentFilter = document.getElementById('valuationEquipmentFilter');
+    const normalizeEquipment = value => value.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('es').replace(/\s+/g, ' ');
+    const selectedEquipment = new Set();
+    equipmentFilter?.addEventListener('click', event => {
+        const selected = event.target.closest('[data-equipment-filter]');
+        if (!selected || !equipmentFilter.contains(selected)) return;
+        const value = normalizeEquipment(selected.dataset.equipmentFilter);
+        if (!value) {
+            selectedEquipment.clear();
+        } else if (selectedEquipment.has(value)) {
+            selectedEquipment.delete(value);
+        } else {
+            selectedEquipment.add(value);
+        }
+        equipmentFilter.querySelectorAll('[data-equipment-filter]').forEach(button => {
+            const equipment = normalizeEquipment(button.dataset.equipmentFilter);
+            button.setAttribute('aria-pressed', String(equipment ? selectedEquipment.has(equipment) : selectedEquipment.size === 0));
+        });
+        panel.querySelectorAll('[data-valuation-date]').forEach(header => {
+            const rows = [...panel.querySelectorAll('.valuation-equipment')].filter(row => row.dataset.group === header.dataset.valuationDate);
+            const visible = rows.filter(row => selectedEquipment.size === 0 || selectedEquipment.has(normalizeEquipment(row.dataset.equipment || '')));
+            const sharedRow = rows.find(row => row.querySelector('[data-day-total]'));
+            if (sharedRow && visible.length) {
+                [...sharedRow.querySelectorAll('td[rowspan]')].forEach(cell => {
+                    cell.rowSpan = visible.length;
+                    visible[0].appendChild(cell);
+                });
+            }
+            rows.forEach(row => { row.hidden = !visible.includes(row); });
+            header.hidden = visible.length === 0;
+        });
+        update();
+    });
     const periodMode = document.getElementById('valuationPeriodMode');
     const periodMonth = document.getElementById('valuationMonth');
     const periodMonthField = document.getElementById('valuationMonthField');
@@ -261,7 +426,7 @@ require __DIR__ . '/../../includes/header.php';
     const format = new Intl.NumberFormat('es-PE', {style:'currency',currency:'PEN'});
     const value = input => Math.max(0, Number(input?.value) || 0);
     const countAll = panel.querySelector('[data-count-all]');
-    const countedInputs = () => [...panel.querySelectorAll('[data-counted]')];
+    const countedInputs = () => [...panel.querySelectorAll('[data-counted]')].filter(input => !input.closest('tr').hidden);
     const syncCountAll = () => {
         if (!countAll) return;
         const inputs = countedInputs();
@@ -294,23 +459,24 @@ require __DIR__ . '/../../includes/header.php';
                 if (row.querySelector('[data-counted]').checked) mobilizationTotal += value(row.querySelector('[data-mobilization]'));
             });
             const supervisorHours = included.length ? Math.max(...included.map(row => value(row.querySelector('[data-hours]')))) : 0;
-            const supervisorInput = rows[0].querySelector('[data-supervisor-cost]');
+            const sharedRow = rows.find(row => row.querySelector('[data-supervisor-cost]'));
+            const supervisorInput = sharedRow.querySelector('[data-supervisor-cost]');
             const calculatedSupervisor = included.length ? supervisorHours * value(included[0].querySelector('[data-supervisor-rate]')) : 0;
             if (supervisorInput.dataset.override !== '1' && document.activeElement !== supervisorInput) supervisorInput.value = calculatedSupervisor.toFixed(2);
             const supervisorCost = included.length ? (supervisorInput.dataset.override === '1' ? value(supervisorInput) : calculatedSupervisor) : 0;
-            const totalInput = rows[0].querySelector('[data-day-total]');
-            const calculatedTotal = included.length ? equipmentTotal + mobilizationTotal + supervisorCost - value(rows[0].querySelector('[data-discount]')) : 0;
+            const totalInput = sharedRow.querySelector('[data-day-total]');
+            const calculatedTotal = included.length ? equipmentTotal + mobilizationTotal + supervisorCost - value(sharedRow.querySelector('[data-discount]')) : 0;
             if (totalInput.dataset.override !== '1' && document.activeElement !== totalInput) totalInput.value = calculatedTotal.toFixed(2);
             const dayTotal = included.length ? (totalInput.dataset.override === '1' ? value(totalInput) : calculatedTotal) : 0;
             const dayBlocked = included.length === 0;
-            const supervisorCell = rows[0].querySelector('[data-supervisor-cost]');
-            const discountCell = rows[0].querySelector('[data-day-discount-cell]');
-            const totalCell = rows[0].querySelector('[data-day-total]');
+            const supervisorCell = sharedRow.querySelector('[data-supervisor-cost]');
+            const discountCell = sharedRow.querySelector('[data-day-discount-cell]');
+            const totalCell = sharedRow.querySelector('[data-day-total]');
             [supervisorCell, discountCell, totalCell].forEach(cell => cell.classList.toggle('is-day-blocked', dayBlocked));
             discountCell.querySelector('[data-discount]').disabled = dayBlocked;
             supervisorInput.disabled = dayBlocked;
             totalInput.disabled = dayBlocked;
-            monthTotal += dayTotal;
+            if (!header.hidden) monthTotal += dayTotal;
         });
         const total = document.getElementById('valuationMonthTotal');
         if (total) total.textContent = format.format(monthTotal);
