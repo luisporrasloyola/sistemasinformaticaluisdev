@@ -3516,7 +3516,11 @@ function initRequirementsModule() {
         const start = new Date(year, month - 1, day, 12);
         if (start.getFullYear() !== year || start.getMonth() !== month - 1 || start.getDate() !== day) return '';
         let end;
-        if (preset === 'month') end = new Date(year, month, 0, 12);
+        if (preset === 'month' || preset === '3months') {
+            const targetMonth = new Date(year, month - 1 + (preset === 'month' ? 1 : 3), 1, 12);
+            const lastDay = new Date(targetMonth.getFullYear(), targetMonth.getMonth() + 1, 0, 12).getDate();
+            end = new Date(targetMonth.getFullYear(), targetMonth.getMonth(), Math.min(day, lastDay), 12);
+        }
         else if (preset === 'year') end = new Date(year, 11, 31, 12);
         else {
             const months = preset === '6months' ? 6 : preset === '1year' ? 12 : 24;

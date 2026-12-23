@@ -32,6 +32,7 @@ require __DIR__ . '/../../includes/header.php';
                 <th>Capacidad</th>
                 <th>Empresa</th>
                 <th>Serie o Placa</th>
+                <th>Marca</th>
                 <th>A&ntilde;o del equipo</th>
                 <th>Contacto</th>
                 <th>Foto</th>
@@ -45,6 +46,7 @@ require __DIR__ . '/../../includes/header.php';
                     <td><?= e(($item['capacidad'] ?? '') !== '' ? $item['capacidad'] : '-') ?></td>
                     <td><?= e($item['empresa'] ?? '') ?></td>
                     <td><?= e($item['serie_placa']) ?></td>
+                    <td><?= e(trim((string) ($item['marca'] ?? '')) !== '' ? $item['marca'] : '-') ?></td>
                     <td><?= e((string) $item['anio_equipo']) ?></td>
                     <td>
                         <?php if (!empty($item['contacto_nombre'])): ?>

@@ -216,8 +216,8 @@ require __DIR__ . '/../../includes/header.php';
                             </div>
                             <div id="requirementValidityPresets" class="position-relative" style="top: 13px" role="group" aria-label="Calcular fecha de fin">
                                 <div class="d-flex flex-wrap gap-2">
-                                    <button class="btn btn-sm btn-outline-primary" type="button" data-preset="month" aria-pressed="false">Fin de mes</button>
-                                    <button class="btn btn-sm btn-outline-primary" type="button" data-preset="year" aria-pressed="false">Fin de año</button>
+                                    <button class="btn btn-sm btn-outline-primary" type="button" data-preset="month" aria-pressed="false">1 mes</button>
+                                    <button class="btn btn-sm btn-outline-primary" type="button" data-preset="3months" aria-pressed="false">3 meses</button>
                                     <button class="btn btn-sm btn-outline-primary" type="button" data-preset="6months" aria-pressed="false">6 meses</button>
                                     <button class="btn btn-sm btn-outline-primary" type="button" data-preset="1year" aria-pressed="false">1 año</button>
                                     <button class="btn btn-sm btn-outline-primary" type="button" data-preset="2years" aria-pressed="false">2 años</button>
