@@ -147,7 +147,7 @@ require __DIR__ . '/../../includes/header.php';
 </div>
 
 <?php if (is_admin()): ?>
-<div class="modal fade" id="pmiCatalogOrderModal" tabindex="-1" aria-labelledby="pmiCatalogOrderTitle" aria-hidden="true">
+<div class="modal fade" id="pmiCatalogOrderModal" tabindex="-1" aria-labelledby="pmiCatalogOrderTitle" aria-hidden="true" data-bs-focus="false">
     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
         <form class="modal-content" id="pmiCatalogOrderForm">
             <div class="modal-header">
@@ -348,6 +348,8 @@ require __DIR__ . '/../../includes/header.php';
 .pmi-worker-search{flex:1;min-width:0}
 #pmiCatalogOrderButton{min-height:38px}
 #pmiCatalogOrderList .pmi-catalog-order-name{min-width:0;overflow-wrap:anywhere}
+#pmiCatalogOrderList .pmi-catalog-move{border:0;background:transparent;color:#2864cb;padding:2px 3px;line-height:1;cursor:pointer}
+#pmiCatalogOrderList .pmi-catalog-move:focus-visible{outline:2px solid #2864cb;outline-offset:2px;border-radius:3px}
 #pmiCatalogOrderList .requirement-is-dragging{opacity:.45}
 #pmiCatalogOrderList .requirement-drop-before{box-shadow:inset 0 2px #8353ee}
 #pmiCatalogOrderList .requirement-drop-after{box-shadow:inset 0 -2px #8353ee}

@@ -3723,7 +3723,8 @@ function bindPmiCatalogOrder() {
             version = data.version;
             list.innerHTML = data.rows.map(row => `
                 <li class="list-group-item d-flex align-items-center gap-2 py-2 requirement-drag-handle" draggable="true" data-catalog-id="${Number(row.id)}">
-                    <span class="pmi-catalog-order-name">${escapeHtml(row.name)}</span>
+                    <button type="button" class="pmi-catalog-move" title="Mover a otra posición" aria-label="Mover ${escapeHtml(row.name)} a otra posición"><i class="fa-solid fa-arrow-up-short-wide" aria-hidden="true"></i></button>
+                    <span class="pmi-catalog-order-name flex-grow-1">${escapeHtml(row.name)}</span>
                 </li>`).join('');
             status.textContent = data.rows.length ? '' : 'El catálogo está vacío.';
             save.disabled = data.rows.length === 0;
@@ -3737,6 +3738,36 @@ function bindPmiCatalogOrder() {
             return;
         }
         request?.abort();
+    });
+    list.addEventListener('click', async event => {
+        const button = event.target.closest('.pmi-catalog-move');
+        if (!button || save.disabled) return;
+        const row = button.closest('li[data-catalog-id]');
+        const rows = Array.from(list.children);
+        const current = rows.indexOf(row) + 1;
+        const result = await Swal.fire({
+            title: 'Mover requisito',
+            text: row.querySelector('.pmi-catalog-order-name').textContent,
+            input: 'number',
+            inputLabel: `Nueva posición (1–${rows.length})`,
+            inputValue: current,
+            inputAttributes: {min: 1, max: rows.length, step: 1},
+            didOpen: () => Swal.getInput()?.select(),
+            showCancelButton: true,
+            confirmButtonText: 'Mover',
+            cancelButtonText: 'Cancelar',
+            inputValidator: value => {
+                const position = Number(value);
+                if (!value || !Number.isInteger(position) || position < 1 || position > rows.length) {
+                    return `Ingrese una posición entre 1 y ${rows.length}.`;
+                }
+            }
+        });
+        if (!result.isConfirmed) return;
+        const position = Number(result.value);
+        if (position < current) rows[position - 1].before(row);
+        else if (position > current) rows[position - 1].after(row);
+        row.scrollIntoView({block: 'nearest'});
     });
     list.addEventListener('dragstart', event => {
         const row = event.target.closest('li[data-catalog-id]');
