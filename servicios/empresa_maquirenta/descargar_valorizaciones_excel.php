@@ -42,7 +42,7 @@ if ($dateFrom !== '' || $dateTo !== '') {
 $queries = [];
 $parameters = [];
 foreach (($site === 'consolidado' ? $sources : [$site => $sources[$site]]) as $key => $source) {
-    $queries[] = "SELECT c.id, c.fecha, m.turno, m.nombre AS equipo, COALESCE(u.name, 'Sin usuario') AS registrado_por,
+    $queries[] = "SELECT c.id, c.fecha, m.turno, m.nombre AS equipo_original, COALESCE(NULLIF(v.nombre_equipo, ''), m.nombre) AS equipo, COALESCE(u.name, 'Sin usuario') AS registrado_por,
         v.horas_trabajo, v.tarifa_equipo, v.movilizacion_desmovilizacion, s.tarifa_supervisor, d.descuento, d.observaciones,
         ae.costo_equipo AS ajuste_equipo, ad.costo_supervisor AS ajuste_supervisor, ad.total AS ajuste_total,
         COALESCE(b.bloqueado, 0) AS bloqueado, '{$source['name']}' AS central
@@ -115,7 +115,7 @@ foreach ($groups as $records) {
     $equipmentTotal = 0.0;
     $mobilizationTotal = 0.0;
     foreach ($records as $index => $record) {
-        $equipmentName = mb_strtolower(trim((string) $record['equipo']), 'UTF-8');
+        $equipmentName = mb_strtolower(trim((string) $record['equipo_original']), 'UTF-8');
         $defaultRate = str_contains($equipmentName, 'montacarga') ? 95 : (str_contains($equipmentName, 'tijeral') ? 80 : 125);
         $equipmentCosts[$index] = (int) $record['bloqueado'] === 1 ? 0.0
             : (float) ($record['ajuste_equipo'] ?? ((float) ($record['horas_trabajo'] ?? 8) * (float) ($record['tarifa_equipo'] ?? $defaultRate)));
@@ -127,7 +127,7 @@ foreach ($groups as $records) {
     $periodTotal += $dayTotal;
 
     foreach ($records as $index => $record) {
-        $equipmentName = mb_strtolower(trim((string) $record['equipo']), 'UTF-8');
+        $equipmentName = mb_strtolower(trim((string) $record['equipo_original']), 'UTF-8');
         $defaultRate = str_contains($equipmentName, 'montacarga') ? 95 : (str_contains($equipmentName, 'tijeral') ? 80 : 125);
         $values = [
             ++$number, $displayDate($date), $central,

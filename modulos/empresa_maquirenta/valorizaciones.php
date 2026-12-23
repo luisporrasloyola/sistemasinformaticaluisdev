@@ -48,7 +48,7 @@ $selectedSources = $site === 'consolidado' ? $sources : [$site => $sources[$site
 $queries = [];
 $parameters = [];
 foreach ($selectedSources as $sourceKey => $source) {
-    $queries[] = "SELECT c.id, c.fecha, m.turno, m.nombre AS equipo, COALESCE(u.name, 'Sin usuario') AS registrado_por,
+    $queries[] = "SELECT c.id, c.fecha, m.turno, m.nombre AS equipo_original, COALESCE(NULLIF(v.nombre_equipo, ''), m.nombre) AS equipo, COALESCE(u.name, 'Sin usuario') AS registrado_por,
         v.horas_trabajo, v.tarifa_equipo, v.movilizacion_desmovilizacion, s.tarifa_supervisor, d.descuento, d.observaciones,
         ae.costo_equipo AS ajuste_equipo, ad.costo_supervisor AS ajuste_supervisor, ad.total AS ajuste_total,
         COALESCE(b.bloqueado, 0) AS bloqueado,
@@ -90,6 +90,10 @@ if ($equipmentQueries) {
         if ($name !== '') $equipmentOptions[mb_strtolower($name, 'UTF-8')] = $name;
     }
 }
+foreach ($groups as $records) foreach ($records as $record) {
+    $name = trim((string) $record['equipo']);
+    if ($name !== '') $equipmentOptions[mb_strtolower($name, 'UTF-8')] = $name;
+}
 natcasesort($equipmentOptions);
 $valuationClients = db()->query("SELECT c.id, c.business_name, c.ruc, cc.name AS contact_name, cc.phone AS contact_phone
     FROM clients c
@@ -106,6 +110,7 @@ require __DIR__ . '/../../includes/header.php';
 .valuation-parties{display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin:.75rem 0;padding:1rem 1.1rem;border:1px solid #dbe6f5;border-radius:12px;background:#f8fbff;color:#18375e}
 .valuation-party{min-width:0}.valuation-party+ .valuation-party{border-left:1px solid #dbe6f5;padding-left:1rem}.valuation-party h2{font-size:.85rem;font-weight:700;margin:0 0 .55rem}.valuation-party p{font-size:.8rem;margin:.35rem 0}.valuation-party select{max-width:420px;font-size:.8rem}.valuation-party strong{color:#102b52}
 @media(max-width:640px){.valuation-parties{grid-template-columns:1fr}.valuation-party+ .valuation-party{border-left:0;border-top:1px solid #dbe6f5;padding:.75rem 0 0}}
+.valuation-equipment-name{min-width:100px;width:100%;font-size:.72rem;padding:.3rem .35rem}
 .valuation-equipment-bar{display:flex;align-items:center;gap:.75rem 1rem;flex-wrap:wrap;margin: .75rem 0;padding:.7rem .9rem;border:1px solid #e1e8f0;border-radius:10px;background:#fafbfd}
 .valuation-equipment-filters{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap}
 .valuation-equipment-chip{display:inline-flex;align-items:center;justify-content:center;min-height:30px;border:1px solid #d4deeb;border-radius:7px;background:#fff;color:#52647c;font-size:.74rem;font-weight:650;padding:.3rem .7rem;cursor:pointer;transition:background-color .15s,border-color .15s,color .15s}
@@ -343,13 +348,13 @@ require __DIR__ . '/../../includes/header.php';
         ?>
             <tr class="valuation-date-row valuation-group-<?= $groupTone ?>" data-valuation-date="<?= e($groupKey) ?>"><td class="valuation-number" aria-hidden="true"></td><td class="valuation-counted-cell" aria-hidden="true"></td><td colspan="12"><div class="valuation-date-label"><i class="fa-regular fa-calendar" aria-hidden="true"></i><span><?= e($displayDate) ?></span><span class="valuation-count"><?= $records[0]['turno'] === 'noche' ? 'Turno Noche' : 'Turno Día' ?></span><?php if ($site === 'consolidado'): ?><span class="valuation-count"><?= e($records[0]['central']) ?></span><?php endif; ?><span class="valuation-count"><?= count($records) ?> <?= count($records) === 1 ? 'equipo' : 'equipos' ?></span></div></td></tr>
             <?php foreach ($records as $index => $record):
-                $equipmentName = mb_strtolower(trim((string) $record['equipo']), 'UTF-8');
+                $equipmentName = mb_strtolower(trim((string) $record['equipo_original']), 'UTF-8');
                 $defaultRate = str_contains($equipmentName, 'montacarga') ? 95
                     : (str_contains($equipmentName, 'tijeral') ? 80 : 125);
                 $blocked = (int) $record['bloqueado'] === 1;
             ?>
             <tr class="valuation-equipment valuation-group-<?= $groupTone ?><?= $blocked ? ' is-blocked' : '' ?>" data-equipment="<?= e($record['equipo']) ?>" data-site="<?= $record['central'] === 'Santa Rosa' ? 'santa_rosa' : 'ventanilla' ?>" data-group="<?= e($groupKey) ?>" data-source-id="<?= (int) $record['id'] ?>">
-                <td class="valuation-number"><?= ++$rowNumber ?></td><td class="valuation-counted-cell"><label class="valuation-counted"><input type="checkbox" data-counted <?= $blocked ? '' : 'checked' ?> aria-label="Contabilizar <?= e($record['equipo']) ?> del <?= e($displayDate) ?> en <?= e($record['central']) ?>" title="<?= $blocked ? 'Excluido: marcar para contabilizar' : 'Incluido: desmarcar para excluir' ?>"></label></td><td><?= e($displayDate) ?></td><td class="fw-semibold"><?= e($record['equipo']) ?></td><td><?= e($record['registrado_por']) ?></td>
+                <td class="valuation-number"><?= ++$rowNumber ?></td><td class="valuation-counted-cell"><label class="valuation-counted"><input type="checkbox" data-counted <?= $blocked ? '' : 'checked' ?> aria-label="Contabilizar <?= e($record['equipo']) ?> del <?= e($displayDate) ?> en <?= e($record['central']) ?>" title="<?= $blocked ? 'Excluido: marcar para contabilizar' : 'Incluido: desmarcar para excluir' ?>"></label></td><td><?= e($displayDate) ?></td><td><input class="form-control form-control-sm valuation-equipment-name" type="text" maxlength="150" required value="<?= e($record['equipo']) ?>" data-equipment-name aria-label="Equipo del <?= e($displayDate) ?>" <?= $blocked ? 'disabled' : '' ?>></td><td><?= e($record['registrado_por']) ?></td>
                 <td><input class="form-control form-control-sm valuation-input" type="number" min="0" max="999999.99" step="0.01" value="<?= $record['movilizacion_desmovilizacion'] === null ? '' : e(valuation_input_number($record['movilizacion_desmovilizacion'])) ?>" data-mobilization aria-label="Movilización y Desmovilización de <?= e($record['equipo']) ?> el <?= e($displayDate) ?>" <?= $blocked ? 'disabled' : '' ?>></td>
                 <td><input class="form-control form-control-sm valuation-input" type="number" min="0" max="24" step="0.25" value="<?= e(valuation_input_number($record['horas_trabajo'] ?? 8)) ?>" data-hours aria-label="Horas de <?= e($record['equipo']) ?> el <?= e($displayDate) ?>" <?= $blocked ? 'disabled' : '' ?>></td>
                 <td><input class="form-control form-control-sm valuation-input" type="number" min="0" step="0.01" value="<?= e(valuation_input_number($record['tarifa_equipo'] ?? $defaultRate)) ?>" data-equipment-rate aria-label="Tarifa del equipo <?= e($record['equipo']) ?>" <?= $blocked ? 'disabled' : '' ?>></td>
@@ -440,7 +445,7 @@ require __DIR__ . '/../../includes/header.php';
         checkbox.checked = included;
         checkbox.title = included ? 'Incluido: desmarcar para excluir' : 'Excluido: marcar para contabilizar';
         row.classList.toggle('is-blocked', !included);
-        row.querySelectorAll('[data-hours], [data-mobilization], [data-equipment-rate], [data-supervisor-rate], [data-equipment-cost]').forEach(input => { input.disabled = !included; });
+        row.querySelectorAll('[data-hours], [data-mobilization], [data-equipment-rate], [data-supervisor-rate], [data-equipment-cost], [data-equipment-name]').forEach(input => { input.disabled = !included; });
     };
     const update = () => {
         let monthTotal = 0;
@@ -491,7 +496,7 @@ require __DIR__ . '/../../includes/header.php';
         }
         if (event.target.matches('[data-hours], [data-mobilization], [data-equipment-rate], [data-supervisor-rate], [data-discount], [data-equipment-cost], [data-supervisor-cost], [data-day-total]')) update();
     });
-    panel.querySelectorAll('[data-hours], [data-equipment-rate], [data-supervisor-rate], [data-discount], [data-observations], [data-mobilization]').forEach(input => {
+    panel.querySelectorAll('[data-hours], [data-equipment-rate], [data-supervisor-rate], [data-discount], [data-observations], [data-mobilization], [data-equipment-name]').forEach(input => {
         input.dataset.savedValue = input.value;
     });
     panel.addEventListener('change', async event => {
@@ -563,14 +568,15 @@ require __DIR__ . '/../../includes/header.php';
     });
     panel.addEventListener('change', async event => {
         const input = event.target;
-        if (!input.matches('[data-hours], [data-equipment-rate], [data-supervisor-rate], [data-discount], [data-observations], [data-mobilization]')) return;
+        if (!input.matches('[data-hours], [data-equipment-rate], [data-supervisor-rate], [data-discount], [data-observations], [data-mobilization], [data-equipment-name]')) return;
         const row = input.closest('.valuation-equipment');
         const isSupervisor = input.matches('[data-supervisor-rate]');
-        const isText = input.matches('[data-observations]');
+        const isText = input.matches('[data-observations], [data-equipment-name]');
+        if (input.matches('[data-equipment-name]')) input.value = input.value.trim();
         const related = isSupervisor
             ? [...panel.querySelectorAll('.valuation-equipment')].filter(item => item.dataset.group === row.dataset.group).map(item => item.querySelector('[data-supervisor-rate]'))
             : [input];
-        if (!input.checkValidity() || (!isText && !input.matches('[data-mobilization]') && input.value.trim() === '')) {
+        if (!input.checkValidity() || (input.matches('[data-equipment-name]') && !input.value) || (!isText && !input.matches('[data-mobilization]') && input.value.trim() === '')) {
             related.forEach(item => { item.value = item.dataset.savedValue; });
             update();
             saveStatus.textContent = 'Ingrese un valor válido.';
@@ -581,7 +587,7 @@ require __DIR__ . '/../../includes/header.php';
         body.set('csrf_token', csrfToken);
         body.set('sede', row.dataset.site);
         body.set('charla_id', row.dataset.sourceId);
-        body.set('campo', isSupervisor ? 'tarifa_supervisor' : input.matches('[data-hours]') ? 'horas_trabajo' : input.matches('[data-equipment-rate]') ? 'tarifa_equipo' : input.matches('[data-discount]') ? 'descuento' : input.matches('[data-mobilization]') ? 'movilizacion_desmovilizacion' : 'observaciones');
+        body.set('campo', input.matches('[data-equipment-name]') ? 'nombre_equipo' : isSupervisor ? 'tarifa_supervisor' : input.matches('[data-hours]') ? 'horas_trabajo' : input.matches('[data-equipment-rate]') ? 'tarifa_equipo' : input.matches('[data-discount]') ? 'descuento' : input.matches('[data-mobilization]') ? 'movilizacion_desmovilizacion' : 'observaciones');
         body.set('valor', input.value);
         related.forEach(item => { item.disabled = true; });
         saveStatus.classList.remove('is-error');
@@ -592,6 +598,18 @@ require __DIR__ . '/../../includes/header.php';
             if (!response.ok || !result.ok) throw new Error(result.message || 'No se pudo guardar el cambio.');
             const displayValue = isText || result.value === '' ? result.value : String(Number(result.value));
             related.forEach(item => { item.value = displayValue; item.dataset.savedValue = displayValue; });
+            if (input.matches('[data-equipment-name]')) {
+                row.dataset.equipment = displayValue;
+                if (equipmentFilter && ![...equipmentFilter.querySelectorAll('[data-equipment-filter]')].some(button => normalizeEquipment(button.dataset.equipmentFilter) === normalizeEquipment(displayValue))) {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'valuation-equipment-chip';
+                    button.dataset.equipmentFilter = displayValue;
+                    button.setAttribute('aria-pressed', 'false');
+                    button.textContent = displayValue;
+                    equipmentFilter.appendChild(button);
+                }
+            }
             if (input.matches('[data-mobilization]')) update();
             saveStatus.textContent = 'Cambio guardado.';
         } catch (error) {

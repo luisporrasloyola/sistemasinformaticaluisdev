@@ -60,12 +60,16 @@ if ($field === 'bloqueo_masivo') {
     json_response(['ok' => true, 'value' => $rawValue]);
 }
 if (!isset($sourceTables[$site]) || !is_int($recordId)
-    || !in_array($field, ['horas_trabajo', 'tarifa_equipo', 'tarifa_supervisor', 'descuento', 'observaciones', 'movilizacion_desmovilizacion', 'bloqueado', ...$adjustmentFields], true)) {
+    || !in_array($field, ['nombre_equipo', 'horas_trabajo', 'tarifa_equipo', 'tarifa_supervisor', 'descuento', 'observaciones', 'movilizacion_desmovilizacion', 'bloqueado', ...$adjustmentFields], true)) {
     json_response(['ok' => false, 'message' => 'Datos de valorización inválidos.'], 422);
 }
 if ($field === 'bloqueado') {
     if ($rawValue !== '0' && $rawValue !== '1') {
         json_response(['ok' => false, 'message' => 'Estado de bloqueo inválido.'], 422);
+    }
+} elseif ($field === 'nombre_equipo') {
+    if ($rawValue === '' || mb_strlen($rawValue, 'UTF-8') > 150) {
+        json_response(['ok' => false, 'message' => 'Ingrese un equipo de hasta 150 caracteres.'], 422);
     }
 } elseif ($field === 'observaciones') {
     if (mb_strlen($rawValue, 'UTF-8') > 1000) {
