@@ -28,8 +28,8 @@ try {
         $ids = $_POST['source_ids'] ?? [];
         if (!is_array($ids)) { throw new DomainException('Selección inválida.'); }
         $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn(int $id): bool => $id > 0)));
-        $sourceTable = $category === 'personal' ? 'positions' : 'maquinarias';
-        $statusColumn = $category === 'personal' ? 'status' : 'estado';
+        $sourceTable = $category === 'personal' ? 'positions' : 'maquinaria_tipos_equipo';
+        $statusColumn = $category === 'personal' ? 'status' : 'activo';
         db()->beginTransaction();
         if ($category === 'personal') {
             $current = db()->prepare('SELECT position_id FROM client_pmi_general_positions WHERE client_id = ? AND project_id = ? FOR UPDATE');
@@ -39,23 +39,25 @@ try {
             foreach (array_diff($previousIds, $ids) as $removedId) $remove->execute([$clientId, $projectId, $removedId]);
             $insert = db()->prepare('INSERT INTO client_pmi_general_positions (client_id, project_id, position_id) VALUES (:client_id, :project_id, :source_id)');
         } else {
-            $current = db()->prepare('SELECT equipment_id FROM client_pmi_general_equipment WHERE client_id = ? AND project_id = ? FOR UPDATE');
+            $current = db()->prepare('SELECT equipment_id FROM client_pmi_general_equipment_types WHERE client_id = ? AND project_id = ? FOR UPDATE');
             $current->execute([$clientId, $projectId]);
             $previousIds = array_map('intval', $current->fetchAll(PDO::FETCH_COLUMN));
-            $remove = db()->prepare('DELETE FROM client_pmi_general_equipment WHERE client_id = ? AND project_id = ? AND equipment_id = ?');
+            // Los tipos históricos ocultos del selector conservan su configuración.
+            $remove = db()->prepare('DELETE FROM client_pmi_general_equipment_types WHERE client_id = ? AND project_id = ? AND equipment_id = ? AND EXISTS (SELECT 1 FROM maquinaria_tipos_equipo t WHERE t.id = client_pmi_general_equipment_types.equipment_id AND t.activo = 1)');
             foreach (array_diff($previousIds, $ids) as $removedId) $remove->execute([$clientId, $projectId, $removedId]);
-            $insert = db()->prepare('INSERT INTO client_pmi_general_equipment (client_id, project_id, equipment_id) VALUES (:client_id, :project_id, :source_id)');
+            $insert = db()->prepare('INSERT INTO client_pmi_general_equipment_types (client_id, project_id, equipment_id) VALUES (:client_id, :project_id, :source_id)');
         }
         $exists = db()->prepare("SELECT 1 FROM {$sourceTable} WHERE id = :id AND {$statusColumn} = 1");
         foreach ($ids as $id) {
+            // Mantener selecciones históricas aunque el tipo se haya desactivado.
+            if (in_array($id, $previousIds, true)) continue;
             $exists->execute(['id' => $id]);
             if (!$exists->fetchColumn()) { throw new DomainException('Hay elementos que ya no están disponibles. Actualice la lista.'); }
-            if (in_array($id, $previousIds, true)) continue;
             $params = ['client_id' => $clientId, 'project_id' => $projectId, 'source_id' => $id];
             $insert->execute($params);
             if ($category === 'equipos') {
                 // Un equipo recién seleccionado hereda la configuración general anterior.
-                $copyLegacy = db()->prepare("INSERT INTO client_pmi_general_equipment_requirements (client_id,project_id,equipment_id,document_id,sort_order) SELECT gi.client_id,gi.project_id,?,gi.source_id,0 FROM client_pmi_general_items gi JOIN maquinaria_documentos_catalogo dc ON dc.id=gi.source_id WHERE gi.client_id=? AND gi.project_id=? AND gi.category='equipos'");
+                $copyLegacy = db()->prepare("INSERT INTO client_pmi_general_equipment_type_requirements (client_id,project_id,equipment_id,document_id,sort_order) SELECT gi.client_id,gi.project_id,?,gi.source_id,0 FROM client_pmi_general_items gi JOIN maquinaria_documentos_catalogo dc ON dc.id=gi.source_id WHERE gi.client_id=? AND gi.project_id=? AND gi.category='equipos'");
                 $copyLegacy->execute([$id, $clientId, $projectId]);
             }
         }
@@ -67,17 +69,17 @@ try {
         if ($equipmentId < 1 || !is_array($ids)) throw new DomainException('Seleccione un equipo y documentos válidos.');
         $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn(int $id): bool => $id > 0)));
         db()->beginTransaction();
-        $checkEquipment = db()->prepare('SELECT 1 FROM client_pmi_general_equipment WHERE client_id=? AND project_id=? AND equipment_id=? FOR UPDATE');
+        $checkEquipment = db()->prepare('SELECT 1 FROM client_pmi_general_equipment_types WHERE client_id=? AND project_id=? AND equipment_id=? FOR UPDATE');
         $checkEquipment->execute([$clientId, $projectId, $equipmentId]);
         if (!$checkEquipment->fetchColumn()) throw new DomainException('El equipo no está seleccionado para este proyecto.');
         $checkDocument = db()->prepare('SELECT 1 FROM maquinaria_documentos_catalogo WHERE id=? AND estado=1');
         foreach ($ids as $id) { $checkDocument->execute([$id]); if (!$checkDocument->fetchColumn()) throw new DomainException('Hay documentos que ya no están disponibles.'); }
-        $old = db()->prepare('SELECT document_id FROM client_pmi_general_equipment_requirements WHERE client_id=? AND project_id=? AND equipment_id=? ORDER BY sort_order,document_id');
+        $old = db()->prepare('SELECT document_id FROM client_pmi_general_equipment_type_requirements WHERE client_id=? AND project_id=? AND equipment_id=? ORDER BY sort_order,document_id');
         $old->execute([$clientId, $projectId, $equipmentId]);
         $ordered = array_values(array_intersect(array_map('intval', $old->fetchAll(PDO::FETCH_COLUMN)), $ids));
         foreach ($ids as $id) if (!in_array($id, $ordered, true)) $ordered[] = $id;
-        db()->prepare('DELETE FROM client_pmi_general_equipment_requirements WHERE client_id=? AND project_id=? AND equipment_id=?')->execute([$clientId, $projectId, $equipmentId]);
-        $insert = db()->prepare('INSERT INTO client_pmi_general_equipment_requirements (client_id,project_id,equipment_id,document_id,sort_order) VALUES (?,?,?,?,?)');
+        db()->prepare('DELETE FROM client_pmi_general_equipment_type_requirements WHERE client_id=? AND project_id=? AND equipment_id=?')->execute([$clientId, $projectId, $equipmentId]);
+        $insert = db()->prepare('INSERT INTO client_pmi_general_equipment_type_requirements (client_id,project_id,equipment_id,document_id,sort_order) VALUES (?,?,?,?,?)');
         foreach ($ordered as $order => $id) $insert->execute([$clientId, $projectId, $equipmentId, $id, $order + 1]);
         db()->commit();
     } elseif ($action === 'save_position_requirements') {

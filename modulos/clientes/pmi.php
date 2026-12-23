@@ -63,13 +63,13 @@ if ($clientId) {
         WHERE gi.client_id = :id AND gi.project_id = :project_id AND gi.category = 'equipos' ORDER BY dc.nombre, gi.source_id");
     $stmt->execute(['id' => $clientId, 'project_id' => $projectId]);
     foreach ($stmt->fetchAll() as $row) if ($row['equipment_document_name'] !== null) $legacyEquipmentDocuments[] = $row;
-    $stmt = db()->prepare('SELECT ge.equipment_id AS source_id, m.equipo, m.serie_placa FROM client_pmi_general_equipment ge JOIN maquinarias m ON m.id=ge.equipment_id WHERE ge.client_id=? AND ge.project_id=? ORDER BY m.equipo,m.serie_placa,m.id');
+    $stmt = db()->prepare('SELECT ge.equipment_id AS source_id, t.nombre AS equipo FROM client_pmi_general_equipment_types ge JOIN maquinaria_tipos_equipo t ON t.id=ge.equipment_id WHERE ge.client_id=? AND ge.project_id=? ORDER BY t.nombre,t.id');
     $stmt->execute([$clientId, $projectId]);
     $general['equipos'] = $stmt->fetchAll();
     $equipmentIds = array_map('intval', array_column($general['equipos'], 'source_id'));
     $requestedEquipmentId = (int) ($_GET['equipo_id'] ?? 0);
     $activeEquipmentId = in_array($requestedEquipmentId, $equipmentIds, true) ? $requestedEquipmentId : ($equipmentIds[0] ?? 0);
-    $stmt = db()->prepare('SELECT er.equipment_id, er.document_id, dc.nombre FROM client_pmi_general_equipment_requirements er JOIN maquinaria_documentos_catalogo dc ON dc.id=er.document_id WHERE er.client_id=? AND er.project_id=? ORDER BY er.equipment_id, er.sort_order,dc.nombre,dc.id');
+    $stmt = db()->prepare('SELECT er.equipment_id, er.document_id, dc.nombre FROM client_pmi_general_equipment_type_requirements er JOIN maquinaria_documentos_catalogo dc ON dc.id=er.document_id WHERE er.client_id=? AND er.project_id=? ORDER BY er.equipment_id, er.sort_order,dc.nombre,dc.id');
     $stmt->execute([$clientId, $projectId]);
     foreach ($stmt as $row) $equipmentRequirements[(int) $row['equipment_id']][] = $row;
     $stmt = db()->prepare('SELECT d.id, d.name, bc.id AS catalog_id, d.registration_date, d.start_date, d.end_date, d.file_path, d.created_at, COALESCE(u.name, \'—\') AS registered_by, fi.folder_id FROM client_pmi_base_documents d LEFT JOIN users u ON u.id = d.registered_by_user_id LEFT JOIN client_pmi_base_folder_items fi ON fi.document_id = d.id LEFT JOIN client_pmi_base_catalog bc ON bc.client_id = d.client_id AND bc.project_id = d.project_id AND bc.name = d.name WHERE d.client_id = :id AND d.project_id = :project_id ORDER BY d.name, d.id');

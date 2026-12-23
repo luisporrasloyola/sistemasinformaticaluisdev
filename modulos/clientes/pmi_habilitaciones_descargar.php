@@ -46,9 +46,9 @@ if ($habilitation['area'] === 'personal') {
             SELECT latest.id FROM maquinaria_documentos latest WHERE latest.maquinaria_id = scope.subject_id AND latest.documento_id = dc.id
             ORDER BY latest.fecha_registro DESC, latest.id DESC LIMIT 1
         ) WHERE md.archivo_path IS NOT NULL AND (
-            (EXISTS (SELECT 1 FROM client_pmi_general_equipment ge WHERE ge.client_id=scope.client_id AND ge.project_id=scope.project_id AND ge.equipment_id=scope.subject_id)
-             AND EXISTS (SELECT 1 FROM client_pmi_general_equipment_requirements er WHERE er.client_id=scope.client_id AND er.project_id=scope.project_id AND er.equipment_id=scope.subject_id AND er.document_id=dc.id))
-            OR (NOT EXISTS (SELECT 1 FROM client_pmi_general_equipment ge WHERE ge.client_id=scope.client_id AND ge.project_id=scope.project_id AND ge.equipment_id=scope.subject_id)
+            (EXISTS (SELECT 1 FROM client_pmi_general_equipment_types ge JOIN maquinaria_tipos_equipo et ON et.id=ge.equipment_id JOIN maquinarias em ON em.equipo COLLATE utf8mb4_unicode_ci=et.nombre COLLATE utf8mb4_unicode_ci WHERE ge.client_id=scope.client_id AND ge.project_id=scope.project_id AND em.id=scope.subject_id)
+             AND EXISTS (SELECT 1 FROM client_pmi_general_equipment_type_requirements er JOIN maquinaria_tipos_equipo et ON et.id=er.equipment_id JOIN maquinarias em ON em.equipo COLLATE utf8mb4_unicode_ci=et.nombre COLLATE utf8mb4_unicode_ci WHERE er.client_id=scope.client_id AND er.project_id=scope.project_id AND em.id=scope.subject_id AND er.document_id=dc.id))
+            OR (NOT EXISTS (SELECT 1 FROM client_pmi_general_equipment_types ge JOIN maquinaria_tipos_equipo et ON et.id=ge.equipment_id JOIN maquinarias em ON em.equipo COLLATE utf8mb4_unicode_ci=et.nombre COLLATE utf8mb4_unicode_ci WHERE ge.client_id=scope.client_id AND ge.project_id=scope.project_id AND em.id=scope.subject_id)
              AND EXISTS (SELECT 1 FROM client_pmi_general_items gi WHERE gi.client_id=scope.client_id AND gi.project_id=scope.project_id AND gi.category='equipos' AND gi.source_id=dc.id))
         ) ORDER BY dc.nombre LIMIT 101");
     $stmt->execute(['client_id' => $clientId, 'project_id' => $projectId, 'subject_id' => $habilitation['subject_id']]);

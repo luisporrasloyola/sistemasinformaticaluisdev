@@ -16,12 +16,12 @@ $pdo = db();
 try {
     $projectId = pmi_project_id($clientId, $_POST);
     $pdo->beginTransaction();
-    $check = $pdo->prepare('SELECT document_id FROM client_pmi_general_equipment_requirements WHERE client_id=? AND project_id=? AND equipment_id=? FOR UPDATE');
+    $check = $pdo->prepare('SELECT document_id FROM client_pmi_general_equipment_type_requirements WHERE client_id=? AND project_id=? AND equipment_id=? FOR UPDATE');
     $check->execute([$clientId, $projectId, $equipmentId]);
     $current = array_map('intval', $check->fetchAll(PDO::FETCH_COLUMN));
     $submitted = $ids; sort($current); sort($submitted);
     if ($current !== $submitted) throw new RuntimeException('La lista cambió. Actualice la página.');
-    $update = $pdo->prepare('UPDATE client_pmi_general_equipment_requirements SET sort_order=? WHERE client_id=? AND project_id=? AND equipment_id=? AND document_id=?');
+    $update = $pdo->prepare('UPDATE client_pmi_general_equipment_type_requirements SET sort_order=? WHERE client_id=? AND project_id=? AND equipment_id=? AND document_id=?');
     foreach ($ids as $order => $id) $update->execute([$order+1,$clientId,$projectId,$equipmentId,$id]);
     $pdo->commit(); json_response(['ok'=>true]);
 } catch (Throwable $error) {

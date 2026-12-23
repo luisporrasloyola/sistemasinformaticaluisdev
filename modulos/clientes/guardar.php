@@ -94,7 +94,7 @@ try {
     $assignedProjects->execute([$id]);
     $removedProjects = array_diff(array_map('intval', $assignedProjects->fetchAll(PDO::FETCH_COLUMN)), $projectIds);
     if ($removedProjects) {
-        $scopeTables = ['client_pmi_general_positions', 'client_pmi_general_items', 'client_pmi_general_equipment', 'client_pmi_custom_requirements', 'client_pmi_base_documents', 'client_pmi_base_catalog', 'client_pmi_base_folders', 'client_pmi_format_documents', 'client_pmi_format_catalog', 'client_pmi_format_folders', 'client_pmi_habilitations'];
+        $scopeTables = ['client_pmi_general_positions', 'client_pmi_general_items', 'client_pmi_general_equipment', 'client_pmi_general_equipment_types', 'client_pmi_custom_requirements', 'client_pmi_base_documents', 'client_pmi_base_catalog', 'client_pmi_base_folders', 'client_pmi_format_documents', 'client_pmi_format_catalog', 'client_pmi_format_folders', 'client_pmi_habilitations'];
         foreach ($scopeTables as $table) {
             $hasData = db()->prepare("SELECT 1 FROM {$table} WHERE client_id = ? AND project_id = ? LIMIT 1");
             foreach ($removedProjects as $removedProjectId) {
