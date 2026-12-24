@@ -11,6 +11,7 @@ if (button) button.addEventListener('click', async () => {
             document.head.append(script);
         });
         const panel = document.getElementById('valuationPanel');
+        const extraNames = [...panel.querySelectorAll('[data-extra-field-name]')].map(item => item.textContent.trim());
         const clientSelect = document.getElementById('valuationClient');
         const client = clientSelect?.selectedOptions[0];
         const clientName = clientSelect?.value ? client.textContent.trim() : '—';
@@ -40,7 +41,7 @@ if (button) button.addEventListener('click', async () => {
                 const equipment = cents(row.querySelector('[data-equipment-cost]'));
                 const mobilizationInput = row.querySelector('[data-mobilization]');
                 const mobilization = mobilizationInput.value.trim() === '' ? null : cents(mobilizationInput);
-                sections.get(key).rows.push({date: row.cells[2].textContent.trim(), mobilization, hours: row.querySelector('[data-hours]').value, rate: row.querySelector('[data-equipment-rate]').value, supervisorRate: row.querySelector('[data-supervisor-rate]').value, equipment, supervisor, discount, total: actualTotal});
+                sections.get(key).rows.push({date: row.cells[2].textContent.trim(), mobilization, extras: [...row.querySelectorAll('[data-extra-field]')].map(input => input.value), hours: row.querySelector('[data-hours]').value, rate: row.querySelector('[data-equipment-rate]').value, supervisorRate: row.querySelector('[data-supervisor-rate]').value, equipment, supervisor, discount, total: actualTotal});
             });
         }
         if (!sections.size) throw new Error('No hay registros visibles y contabilizados para exportar.');
@@ -80,8 +81,8 @@ if (button) button.addEventListener('click', async () => {
             }
         };
         const makeWidths=cols=>cols.map(v=>v*tableWidth/cols.reduce((a,b)=>a+b,0));
-        const widths=makeWidths([55,75,75,50,65,65,65,65,55,65]);
-        const labels=['Fecha','Equipo','Movilización y desmovilización','Horas de trabajo','Costo por hora del equipo','Costo hora supervisor + RT','Costo por día del equipo','Costo día supervisor + RT','Descuento','Total'];
+        const widths=makeWidths([55,75,75,...extraNames.map(() => 60),50,65,65,65,65,55,65]);
+        const labels=['Fecha','Equipo','Movilización y desmovilización',...extraNames,'Horas de trabajo','Costo por hora del equipo','Costo hora supervisor + RT','Costo por día del equipo','Costo día supervisor + RT','Descuento','Total'];
         const fit = (value, max, size, face=font) => { let text=safe(value); while(text && face.widthOfTextAtSize(text,size)>max) text=text.slice(0,-1); return text; };
         const tableRow = (values, header=false, columnWidths=widths) => {
             const split = (value, max, size, face) => {
@@ -116,7 +117,7 @@ if (button) button.addEventListener('click', async () => {
             let subtotal=0;
             for(const row of section.rows){
                 if(y<125) { newPage(); draw('Central térmica: '+(section.site==='santa_rosa'?'Santa Rosa':'Ventanilla'),margin,y,8,bold); y-=13; draw('Equipo: '+safe(section.equipment),margin,y,8,bold); y-=10; tableRow(labels,true); }
-                tableRow([row.date,section.equipment,row.mobilization === null ? '' : money(row.mobilization),row.hours,row.rate,row.supervisorRate,money(row.equipment),row.supervisor === null ? '' : money(row.supervisor),row.discount === null ? '' : money(row.discount),money(row.total)]);
+                tableRow([row.date,section.equipment,row.mobilization === null ? '' : money(row.mobilization),...row.extras,row.hours,row.rate,row.supervisorRate,money(row.equipment),row.supervisor === null ? '' : money(row.supervisor),row.discount === null ? '' : money(row.discount),money(row.total)]);
                 subtotal+=row.total;
             }
             y-=12;

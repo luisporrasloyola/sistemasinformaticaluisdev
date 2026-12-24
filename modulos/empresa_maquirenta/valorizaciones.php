@@ -72,6 +72,67 @@ if ($queries) {
     $stmt->execute($parameters);
     foreach ($stmt->fetchAll() as $record) $groups[$record['fecha'] . '|' . $record['central'] . '|' . $record['turno']][] = $record;
 }
+$approvalAvailable = false;
+$approvalError = '';
+$approved = false;
+$approvedRecords = [];
+$approvalPage = max(1, (int) ($_GET['pagina_aprobadas'] ?? 1));
+$approvalPages = 1;
+try {
+    $approvalAvailable = (bool) db()->query("SHOW TABLES LIKE 'empresa_maquirenta_valorizaciones_aprobaciones'")->fetchColumn();
+    if ($approvalAvailable) {
+        $scope = [$site, $shift, $periodMode, $start, $end];
+        $approvalStmt = db()->prepare('SELECT id FROM empresa_maquirenta_valorizaciones_aprobaciones WHERE central = ? AND turno = ? AND periodo_tipo = ? AND fecha_inicio = ? AND fecha_fin = ?');
+        $approvalStmt->execute($scope);
+        $approved = (bool) $approvalStmt->fetchColumn();
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['valuation_approval'])) {
+            verify_csrf($_POST['csrf_token'] ?? null);
+            if (is_personal_role()) { http_response_code(403); exit('No tiene permiso para aprobar valorizaciones.'); }
+            $action = (string) $_POST['valuation_approval'];
+            $submittedScope = [$_POST['central'] ?? '', $_POST['turno'] ?? '', $_POST['periodo_tipo'] ?? '', $_POST['fecha_inicio'] ?? '', $_POST['fecha_fin'] ?? ''];
+            $hasActiveRecords = false;
+            foreach ($groups as $records) foreach ($records as $record) if (empty($record['bloqueado'])) $hasActiveRecords = true;
+            if ($scope !== $submittedScope || $filterError !== '' || !in_array($action, ['aprobar', 'desaprobar'], true)) {
+                $approvalError = 'El período seleccionado no coincide con el mostrado. Actualice la página e inténtelo nuevamente.';
+            } elseif ($action === 'aprobar' && !$hasActiveRecords) {
+                $approvalError = 'No se puede aprobar un período sin registros activos.';
+            } else {
+                if ($action === 'aprobar') {
+                    $save = db()->prepare('INSERT INTO empresa_maquirenta_valorizaciones_aprobaciones (central, turno, periodo_tipo, fecha_inicio, fecha_fin, approved_by_user_id) VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE approved_by_user_id = VALUES(approved_by_user_id), approved_at = CURRENT_TIMESTAMP');
+                    $save->execute(array_merge($scope, [(int) (current_user()['id'] ?? 0) ?: null]));
+                } else {
+                    db()->prepare('DELETE FROM empresa_maquirenta_valorizaciones_aprobaciones WHERE central = ? AND turno = ? AND periodo_tipo = ? AND fecha_inicio = ? AND fecha_fin = ?')->execute($scope);
+                }
+                redirect('modulos/empresa_maquirenta/valorizaciones.php?' . http_build_query(['sede' => $site] + $chipFilter));
+            }
+        }
+        $approvalPages = max(1, (int) ceil((int) db()->query('SELECT COUNT(*) FROM empresa_maquirenta_valorizaciones_aprobaciones')->fetchColumn() / 25));
+        $approvalPage = min($approvalPage, $approvalPages);
+        $offset = ($approvalPage - 1) * 25;
+        $approvedRecords = db()->query('SELECT central, turno, periodo_tipo, fecha_inicio, fecha_fin FROM empresa_maquirenta_valorizaciones_aprobaciones ORDER BY approved_at DESC, id DESC LIMIT 25 OFFSET ' . $offset)->fetchAll();
+    } else {
+        $approvalError = 'Falta instalar la tabla de aprobaciones de valorizaciones.';
+    }
+} catch (PDOException $exception) {
+    error_log('Error al gestionar aprobaciones de valorizaciones: ' . $exception->getMessage());
+    $approvalAvailable = false;
+    $approvalError = 'No se pudieron cargar las aprobaciones.';
+}
+$additionalFields = db()->query('SELECT id, nombre FROM empresa_maquirenta_valorizacion_campos ORDER BY id')->fetchAll();
+$additionalValues = [];
+if ($additionalFields && $groups) {
+    $idsBySite = ['ventanilla' => [], 'santa_rosa' => []];
+    foreach ($groups as $records) foreach ($records as $record) {
+        $idsBySite[$record['central'] === 'Santa Rosa' ? 'santa_rosa' : 'ventanilla'][] = (int) $record['id'];
+    }
+    foreach ($idsBySite as $central => $ids) foreach (array_chunk(array_unique($ids), 500) as $chunk) {
+        if (!$chunk) continue;
+        $marks = implode(',', array_fill(0, count($chunk), '?'));
+        $valuesStmt = db()->prepare("SELECT campo_id, charla_id, valor FROM empresa_maquirenta_valorizacion_campo_valores WHERE central = ? AND charla_id IN ($marks)");
+        $valuesStmt->execute(array_merge([$central], $chunk));
+        foreach ($valuesStmt as $item) $additionalValues[$central][$item['charla_id']][$item['campo_id']] = $item['valor'];
+    }
+}
 $equipmentOptions = [];
 // El filtro usa las maquinarias con registros de charla de la central y turno elegidos.
 $equipmentQueries = [];
@@ -107,13 +168,13 @@ function valuation_input_number(int|float|string $value): string
 require __DIR__ . '/../../includes/header.php';
 ?>
 <style>
-.valuation-parties{display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin:.75rem 0;padding:1rem 1.1rem;border:1px solid #dbe6f5;border-radius:12px;background:#f8fbff;color:#18375e}
-.valuation-party{min-width:0}.valuation-party+ .valuation-party{border-left:1px solid #dbe6f5;padding-left:1rem}.valuation-party h2{font-size:.85rem;font-weight:700;margin:0 0 .55rem}.valuation-party p{font-size:.8rem;margin:.35rem 0}.valuation-party select{max-width:420px;font-size:.8rem}.valuation-party strong{color:#102b52}
+.valuation-parties{display:grid;grid-template-columns:1fr 1fr;gap:.75rem;margin:.65rem 0;padding:.7rem .8rem;border:1px solid #dbe6f5;border-radius:12px;background:#f8fbff;color:#18375e}
+.valuation-party{min-width:0}.valuation-party+ .valuation-party{border-left:1px solid #dbe6f5;padding-left:.75rem}.valuation-party h2{font-size:.8rem;font-weight:700;margin:0 0 .4rem}.valuation-party p{font-size:.72rem;line-height:1.35;margin:.25rem 0}.valuation-party select.form-select{max-width:420px;min-height:30px;padding-top:.25rem;padding-bottom:.25rem;font-size:.72rem}.valuation-party strong{color:#102b52}
 @media(max-width:640px){.valuation-parties{grid-template-columns:1fr}.valuation-party+ .valuation-party{border-left:0;border-top:1px solid #dbe6f5;padding:.75rem 0 0}}
 .valuation-equipment-name{min-width:100px;width:100%;font-size:.72rem;padding:.3rem .35rem}
-.valuation-equipment-bar{display:flex;align-items:center;gap:.75rem 1rem;flex-wrap:wrap;margin: .75rem 0;padding:.7rem .9rem;border:1px solid #e1e8f0;border-radius:10px;background:#fafbfd}
-.valuation-equipment-filters{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap}
-.valuation-equipment-chip{display:inline-flex;align-items:center;justify-content:center;min-height:30px;border:1px solid #d4deeb;border-radius:7px;background:#fff;color:#52647c;font-size:.74rem;font-weight:650;padding:.3rem .7rem;cursor:pointer;transition:background-color .15s,border-color .15s,color .15s}
+.valuation-equipment-bar{display:flex;align-items:center;gap:.5rem .75rem;flex-wrap:wrap;margin:.75rem 0;padding:.45rem .65rem;border:1px solid #e1e8f0;border-radius:10px;background:#fafbfd}
+.valuation-equipment-filters{display:flex;align-items:center;gap:.3rem;flex-wrap:wrap}
+.valuation-equipment-chip{display:inline-flex;align-items:center;justify-content:center;min-height:26px;border:1px solid #d4deeb;border-radius:6px;background:#fff;color:#52647c;font-size:.68rem;font-weight:650;padding:.2rem .5rem;cursor:pointer;transition:background-color .15s,border-color .15s,color .15s}
 .valuation-equipment-chip:hover{border-color:#9cb4d1;background:#f2f6fa;color:#26466c}
 .valuation-equipment-chip[aria-pressed="true"]{background:#e8f0fb;border-color:#9bbbe3;color:#1d4c84}
 .valuation-equipment-chip:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
@@ -135,6 +196,9 @@ require __DIR__ . '/../../includes/header.php';
 .valuation-chip--santa-rosa{--chip-color:#078355;--chip-border:#a7e3c8;--chip-soft:#ecfdf5;--chip-hover:#d1fae5}
 .valuation-chip--consolidado{--chip-color:#7c3aed;--chip-border:#d8b4fe;--chip-soft:#f7f0ff;--chip-hover:#ede2ff}
 .valuation-period-form{width:max-content;max-width:100%;min-width:0}
+.valuation-period-toolbar .valuation-period-form{width:100%}
+.valuation-period-toolbar .valuation-period-fields{justify-content:flex-start}
+.valuation-period-toolbar #valuationPdf{margin-left:auto}
 .valuation-period-form .form-control,.valuation-period-form .form-select,.valuation-period-form .btn{min-height:38px}
 .valuation-period-fields{display:flex;align-items:end;gap:.4rem;flex-wrap:nowrap;overflow-x:auto}
 .valuation-period-fields [hidden]{display:none!important}
@@ -218,9 +282,10 @@ require __DIR__ . '/../../includes/header.php';
 .valuation-total-amount{font-size:1.55rem;line-height:1.15;font-weight:800;font-variant-numeric:tabular-nums;color:#103e7d}
 .valuation-save-status{min-height:1.25rem;font-size:.8rem;color:#52708f}
 .valuation-save-status.is-error{color:#b42318}
-.valuation-visibility{display:flex;justify-content:flex-end;margin:-.25rem 0 .75rem}
-.valuation-visibility .btn{background:#fff7e6;border-color:#e7b95e;color:#805315;font-weight:700;box-shadow:0 2px 6px rgba(128,83,21,.1)}
-.valuation-visibility .btn:hover,.valuation-visibility .btn:focus-visible{background:#a66b16;border-color:#a66b16;color:#fff}
+.valuation-visibility{display:flex;justify-content:flex-end;align-items:center;flex-wrap:wrap;gap:.4rem;margin:.25rem 0 .75rem}
+.valuation-visibility .btn{font-size:.7rem;line-height:1.25;padding:.3rem .5rem}
+.valuation-visibility .btn-outline-secondary{background:#fff7e6;border-color:#e7b95e;color:#805315;font-weight:700;box-shadow:0 2px 6px rgba(128,83,21,.1)}
+.valuation-visibility .btn-outline-secondary:hover,.valuation-visibility .btn-outline-secondary:focus-visible{background:#a66b16;border-color:#a66b16;color:#fff}
 .valuation-table .valuation-input.valuation-cost-edit{width:88px;min-width:88px}
 .valuation-table [data-day-total]{font-size:.85rem}
 .valuation-table{min-width:1250px}
@@ -254,21 +319,27 @@ require __DIR__ . '/../../includes/header.php';
 .valuation-date-label>span:not(.valuation-count){min-width:68px;font-variant-numeric:tabular-nums}
 .valuation-date-label .valuation-count{min-height:19px;display:inline-flex;align-items:center;line-height:1;padding:.1rem .4rem}
 @media(max-width:640px){.valuation-toolbar{align-items:stretch;padding:.85rem}.valuation-period-form{width:100%}.valuation-total{padding:.85rem;gap:.5rem}.valuation-total-amount{font-size:1.15rem}}
+.valuation-tabs{display:flex;flex-wrap:wrap;gap:.5rem;margin:0 0 1rem}
+.valuation-tab{border:1px solid #cbdaf1;border-radius:.55rem;background:#fff;color:#234676;padding:.55rem .85rem;font-size:.85rem;font-weight:600;transition:background .15s,border-color .15s,color .15s}
+.valuation-tab:hover{background:#edf4ff;border-color:#8aaef1}
+.valuation-tab[aria-selected="true"]{background:#2459e9;border-color:#2459e9;color:#fff}
+.valuation-tab:focus-visible{outline:3px solid #91b6ff;outline-offset:2px}
+.valuation-tab-panel[hidden],.valuation-shifts[hidden]{display:none!important}
+.valuation-approved-empty{color:#687a92;text-align:center;padding:2rem 1rem;margin:0}
 </style>
-<div class="page-title"><div><h1>Valorizaciones</h1><div class="valuation-heading-details"><p>Costos diarios según Charla preoperacional.</p>
+<div class="page-title"><div><h1 id="valuationPageTitle">Valorizaciones</h1><div class="valuation-heading-details"><p>Costos diarios según Charla preoperacional.</p>
     <fieldset class="valuation-shifts"><legend class="visually-hidden">Turno de valorización</legend>
         <label class="valuation-shift-choice" for="valuationDayShift"><input type="radio" id="valuationDayShift" name="turno" value="dia" form="valuationPeriodForm"<?= $shift === 'dia' ? ' checked' : '' ?>>Turno Día</label>
         <label class="valuation-shift-choice" for="valuationNightShift"><input type="radio" id="valuationNightShift" name="turno" value="noche" form="valuationPeriodForm"<?= $shift === 'noche' ? ' checked' : '' ?>>Turno Noche</label>
         <label class="valuation-shift-choice" for="valuationBothShifts"><input type="radio" id="valuationBothShifts" name="turno" value="ambos" form="valuationPeriodForm"<?= $shift === 'ambos' ? ' checked' : '' ?>>Ambos turnos</label>
     </fieldset>
 </div></div></div>
-<section class="work-panel" id="valuationPanel" data-period-start="<?= e($start) ?>" data-period-end="<?= e($end) ?>">
-    <div class="valuation-toolbar mb-3">
-        <div class="valuation-toolbar-sites"><span class="valuation-toolbar-label">Central térmica</span><nav class="d-flex gap-2 flex-wrap" aria-label="Central térmica">
-            <a class="valuation-chip valuation-chip--ventanilla<?= $site === 'ventanilla' ? ' is-active' : '' ?>" href="?<?= e(http_build_query(['sede' => 'ventanilla'] + $chipFilter)) ?>"<?= $site === 'ventanilla' ? ' aria-current="page"' : '' ?>><i class="fa-solid fa-industry" aria-hidden="true"></i>Ventanilla</a>
-            <a class="valuation-chip valuation-chip--santa-rosa<?= $site === 'santa_rosa' ? ' is-active' : '' ?>" href="?<?= e(http_build_query(['sede' => 'santa_rosa'] + $chipFilter)) ?>"<?= $site === 'santa_rosa' ? ' aria-current="page"' : '' ?>><i class="fa-solid fa-industry" aria-hidden="true"></i>Santa Rosa</a>
-            <a class="valuation-chip valuation-chip--consolidado<?= $site === 'consolidado' ? ' is-active' : '' ?>" href="?<?= e(http_build_query(['sede' => 'consolidado'] + $chipFilter)) ?>"<?= $site === 'consolidado' ? ' aria-current="page"' : '' ?>><i class="fa-solid fa-layer-group" aria-hidden="true"></i>Consolidado</a>
-        </nav></div>
+<div class="valuation-tabs" role="tablist" aria-label="Secciones de valorizaciones">
+    <button type="button" class="valuation-tab" role="tab" id="valuationTab" aria-controls="valuationPanel" aria-selected="true">Valorizaciones</button>
+    <button type="button" class="valuation-tab" role="tab" id="valuationApprovedTab" aria-controls="valuationApprovedPanel" aria-selected="false" tabindex="-1">Valorizaciones aprobadas</button>
+</div>
+<section class="work-panel valuation-tab-panel" id="valuationPanel" role="tabpanel" aria-labelledby="valuationTab" data-period-start="<?= e($start) ?>" data-period-end="<?= e($end) ?>">
+    <div class="valuation-toolbar valuation-period-toolbar mb-3">
         <form class="valuation-period-form" method="get" id="valuationPeriodForm">
             <input type="hidden" name="sede" value="<?= e($site) ?>">
             <?php if ($showExcluded): ?><input type="hidden" name="mostrar_excluidos" value="1"><?php endif; ?>
@@ -280,11 +351,21 @@ require __DIR__ . '/../../includes/header.php';
                     <label class="valuation-date-field" for="valuationTo">Hasta <input class="form-control" type="date" id="valuationTo" name="hasta" value="<?= e($dateTo) ?>"<?= $periodMode === 'mes' ? ' disabled' : ' required' ?>></label>
                 </div>
                 <button class="btn btn-outline-primary" type="submit">Ver</button>
+                <?php if (!is_personal_role()): ?><button type="button" class="btn <?= $approved ? 'btn-outline-danger' : 'btn-success' ?>" data-bs-toggle="modal" data-bs-target="#valuationApprovalModal" <?= (!$approvalAvailable || $filterError !== '' || (!$approved && !$groups)) ? 'disabled' : '' ?>><i class="fa-solid <?= $approved ? 'fa-circle-xmark' : 'fa-circle-check' ?>" aria-hidden="true"></i> <?= $approved ? 'Desaprobar' : 'Aprobar' ?></button><?php endif; ?>
                 <button class="btn btn-primary" type="button" id="valuationPdf" data-site="<?= e($site) ?>" <?= $groups ? '' : 'disabled' ?>><i class="fa-solid fa-file-pdf" aria-hidden="true"></i> PDF Interno</button>
                 <button class="btn btn-outline-primary" type="button" id="valuationClientPdf" data-site="<?= e($site) ?>" <?= $groups ? '' : 'disabled' ?>><i class="fa-solid fa-file-pdf" aria-hidden="true"></i> PDF Cliente</button>
                 <?php if ($shift !== 'noche' || $groups): ?><a class="btn btn-outline-success" href="<?= e(APP_URL . '/servicios/empresa_maquirenta/descargar_valorizaciones_excel.php?' . http_build_query(['sede' => $site] + $chipFilter)) ?>" aria-label="Descargar valorizaciones visibles en Excel" title="Descargar valorizaciones visibles en Excel"><i class="fa-solid fa-file-excel" aria-hidden="true"></i></a><?php else: ?><span class="btn btn-outline-success disabled" aria-disabled="true" aria-label="Excel no disponible" title="Turno Noche aún no tiene registros"><i class="fa-solid fa-file-excel" aria-hidden="true"></i></span><?php endif; ?>
             </div>
         </form>
+    </div>
+    <?php if ($approvalError !== ''): ?><div class="alert alert-warning py-2" role="alert"><?= e($approvalError) ?></div><?php endif; ?>
+    <div class="valuation-toolbar mb-3">
+        <div class="valuation-toolbar-sites"><span class="valuation-toolbar-label">Central térmica</span><nav class="d-flex gap-2 flex-wrap" aria-label="Central térmica">
+            <a class="valuation-chip valuation-chip--ventanilla<?= $site === 'ventanilla' ? ' is-active' : '' ?>" href="?<?= e(http_build_query(['sede' => 'ventanilla'] + $chipFilter)) ?>"<?= $site === 'ventanilla' ? ' aria-current="page"' : '' ?>><i class="fa-solid fa-industry" aria-hidden="true"></i>Ventanilla</a>
+            <a class="valuation-chip valuation-chip--santa-rosa<?= $site === 'santa_rosa' ? ' is-active' : '' ?>" href="?<?= e(http_build_query(['sede' => 'santa_rosa'] + $chipFilter)) ?>"<?= $site === 'santa_rosa' ? ' aria-current="page"' : '' ?>><i class="fa-solid fa-industry" aria-hidden="true"></i>Santa Rosa</a>
+            <a class="valuation-chip valuation-chip--consolidado<?= $site === 'consolidado' ? ' is-active' : '' ?>" href="?<?= e(http_build_query(['sede' => 'consolidado'] + $chipFilter)) ?>"<?= $site === 'consolidado' ? ' aria-current="page"' : '' ?>><i class="fa-solid fa-layer-group" aria-hidden="true"></i>Consolidado</a>
+        </nav></div>
+
     </div>
     <?php if ($filterError !== ''): ?><div class="alert alert-warning py-2" role="alert"><?= e($filterError) ?> Se muestra el mes seleccionado.</div><?php endif; ?>
     <?php if ($equipmentOptions): ?>
@@ -321,16 +402,18 @@ require __DIR__ . '/../../includes/header.php';
         document.getElementById('valuationClientContact').textContent = [option.dataset.contact, option.dataset.phone].filter(Boolean).join(' · ') || '—';
     });
     </script>
+    <div class="valuation-visibility"><button type="button" class="btn btn-sm btn-outline-primary valuation-add-field" data-bs-toggle="modal" data-bs-target="#valuationAddFieldModal"><i class="fa-solid fa-plus"></i> Agregar campo</button>
     <?php if (is_admin()): ?>
-    <div class="valuation-visibility"><a class="btn btn-sm btn-outline-secondary" href="?<?= e(http_build_query(['sede' => $site] + array_diff_key($chipFilter, ['mostrar_excluidos' => true]) + ($showExcluded ? [] : ['mostrar_excluidos' => '1']))) ?>"><?= $showExcluded ? 'Ocultar desactivados' : 'Mostrar desactivados' ?></a></div>
+    <a class="btn btn-sm btn-outline-secondary" href="?<?= e(http_build_query(['sede' => $site] + array_diff_key($chipFilter, ['mostrar_excluidos' => true]) + ($showExcluded ? [] : ['mostrar_excluidos' => '1']))) ?>"><?= $showExcluded ? 'Ocultar desactivados' : 'Mostrar desactivados' ?></a>
     <?php endif; ?>
+    </div>
     <?php if (!$groups): ?>
         <?php if ($shift === 'noche'): ?><p class="text-center text-muted py-5 mb-0">Turno Noche aún no tiene registros.</p><?php else: ?>
         <p class="text-center text-muted py-5 mb-0">No hay charlas preoperacionales de <?= e($siteName) ?> para <?= $rangeActive ? 'las fechas seleccionadas' : 'este mes' ?>.</p>
         <?php endif; ?>
     <?php else: ?>
     <div class="valuation-table-wrap"><table class="table valuation-table">
-        <thead><tr><th class="valuation-number" scope="col">Nro.</th><th class="valuation-counted-cell" scope="col"><label class="valuation-count-all"><input type="checkbox" data-count-all aria-label="Contabilizar todos los registros visibles" title="Incluir o excluir todos los registros visibles"></label></th><th>Fecha</th><th>Equipo</th><th>Registrado por</th><th>Movilización y Desmovilización</th><th>Horas de trabajo</th><th>Costo por hora del equipo</th><th>Costo hora supervisor + RT</th><th>Costo por día del equipo</th><th>Costo día supervisor + RT</th><th>Descuento</th><th>Total</th><th>Observaciones</th></tr></thead>
+        <thead><tr><th class="valuation-number" scope="col">Nro.</th><th class="valuation-counted-cell" scope="col"><label class="valuation-count-all"><input type="checkbox" data-count-all aria-label="Contabilizar todos los registros visibles" title="Incluir o excluir todos los registros visibles"></label></th><th>Fecha</th><th>Equipo</th><th>Registrado por</th><th>Movilización y Desmovilización</th><?php foreach ($additionalFields as $field): ?><th data-extra-field-name><?= e($field['nombre']) ?></th><?php endforeach; ?><th>Horas de trabajo</th><th>Costo por hora del equipo</th><th>Costo hora supervisor + RT</th><th>Costo por día del equipo</th><th>Costo día supervisor + RT</th><th>Descuento</th><th>Total</th><th>Observaciones</th></tr></thead>
         <tbody>
         <?php
         $groupTones = ['blue', 'mint', 'amber', 'violet', 'rose', 'cyan'];
@@ -346,7 +429,7 @@ require __DIR__ . '/../../includes/header.php';
             $displayDate = (new DateTimeImmutable($date))->format('d/m/Y');
             $groupTone = $groupTones[$dayIndex % count($groupTones)];
         ?>
-            <tr class="valuation-date-row valuation-group-<?= $groupTone ?>" data-valuation-date="<?= e($groupKey) ?>"><td class="valuation-number" aria-hidden="true"></td><td class="valuation-counted-cell" aria-hidden="true"></td><td colspan="12"><div class="valuation-date-label"><i class="fa-regular fa-calendar" aria-hidden="true"></i><span><?= e($displayDate) ?></span><span class="valuation-count"><?= $records[0]['turno'] === 'noche' ? 'Turno Noche' : 'Turno Día' ?></span><?php if ($site === 'consolidado'): ?><span class="valuation-count"><?= e($records[0]['central']) ?></span><?php endif; ?><span class="valuation-count"><?= count($records) ?> <?= count($records) === 1 ? 'equipo' : 'equipos' ?></span></div></td></tr>
+            <tr class="valuation-date-row valuation-group-<?= $groupTone ?>" data-valuation-date="<?= e($groupKey) ?>"><td class="valuation-number" aria-hidden="true"></td><td class="valuation-counted-cell" aria-hidden="true"></td><td colspan="<?= 12 + count($additionalFields) ?>"><div class="valuation-date-label"><i class="fa-regular fa-calendar" aria-hidden="true"></i><span><?= e($displayDate) ?></span><span class="valuation-count"><?= $records[0]['turno'] === 'noche' ? 'Turno Noche' : 'Turno Día' ?></span><?php if ($site === 'consolidado'): ?><span class="valuation-count"><?= e($records[0]['central']) ?></span><?php endif; ?><span class="valuation-count"><?= count($records) ?> <?= count($records) === 1 ? 'equipo' : 'equipos' ?></span></div></td></tr>
             <?php foreach ($records as $index => $record):
                 $equipmentName = mb_strtolower(trim((string) $record['equipo_original']), 'UTF-8');
                 $defaultRate = str_contains($equipmentName, 'montacarga') ? 95
@@ -356,6 +439,7 @@ require __DIR__ . '/../../includes/header.php';
             <tr class="valuation-equipment valuation-group-<?= $groupTone ?><?= $blocked ? ' is-blocked' : '' ?>" data-equipment="<?= e($record['equipo']) ?>" data-site="<?= $record['central'] === 'Santa Rosa' ? 'santa_rosa' : 'ventanilla' ?>" data-group="<?= e($groupKey) ?>" data-source-id="<?= (int) $record['id'] ?>">
                 <td class="valuation-number"><?= ++$rowNumber ?></td><td class="valuation-counted-cell"><label class="valuation-counted"><input type="checkbox" data-counted <?= $blocked ? '' : 'checked' ?> aria-label="Contabilizar <?= e($record['equipo']) ?> del <?= e($displayDate) ?> en <?= e($record['central']) ?>" title="<?= $blocked ? 'Excluido: marcar para contabilizar' : 'Incluido: desmarcar para excluir' ?>"></label></td><td><?= e($displayDate) ?></td><td><input class="form-control form-control-sm valuation-equipment-name" type="text" maxlength="150" required value="<?= e($record['equipo']) ?>" data-equipment-name aria-label="Equipo del <?= e($displayDate) ?>" <?= $blocked ? 'disabled' : '' ?>></td><td><?= e($record['registrado_por']) ?></td>
                 <td><input class="form-control form-control-sm valuation-input" type="number" min="0" max="999999.99" step="0.01" value="<?= $record['movilizacion_desmovilizacion'] === null ? '' : e(valuation_input_number($record['movilizacion_desmovilizacion'])) ?>" data-mobilization aria-label="Movilización y Desmovilización de <?= e($record['equipo']) ?> el <?= e($displayDate) ?>" <?= $blocked ? 'disabled' : '' ?>></td>
+                <?php $recordSite = $record['central'] === 'Santa Rosa' ? 'santa_rosa' : 'ventanilla'; foreach ($additionalFields as $field): $extra = $additionalValues[$recordSite][$record['id']][$field['id']] ?? null; ?><td><input class="form-control form-control-sm valuation-input" type="number" min="0" max="999999.99" step="0.01" data-extra-field="<?= (int) $field['id'] ?>" value="<?= $extra === null ? '' : e(valuation_input_number($extra)) ?>" aria-label="<?= e($field['nombre']) ?> de <?= e($record['equipo']) ?> el <?= e($displayDate) ?>" <?= $blocked ? 'disabled' : '' ?>></td><?php endforeach; ?>
                 <td><input class="form-control form-control-sm valuation-input" type="number" min="0" max="24" step="0.25" value="<?= e(valuation_input_number($record['horas_trabajo'] ?? 8)) ?>" data-hours aria-label="Horas de <?= e($record['equipo']) ?> el <?= e($displayDate) ?>" <?= $blocked ? 'disabled' : '' ?>></td>
                 <td><input class="form-control form-control-sm valuation-input" type="number" min="0" step="0.01" value="<?= e(valuation_input_number($record['tarifa_equipo'] ?? $defaultRate)) ?>" data-equipment-rate aria-label="Tarifa del equipo <?= e($record['equipo']) ?>" <?= $blocked ? 'disabled' : '' ?>></td>
                 <td><input class="form-control form-control-sm valuation-input" type="number" min="0" step="0.01" value="<?= e(valuation_input_number($record['tarifa_supervisor'] ?? 50)) ?>" data-supervisor-rate aria-label="Tarifa supervisor y RT de <?= e($record['equipo']) ?> el <?= e($displayDate) ?>" <?= $blocked ? 'disabled' : '' ?>></td>
@@ -369,6 +453,72 @@ require __DIR__ . '/../../includes/header.php';
     <div class="valuation-save-status mt-2" id="valuationSaveStatus" role="status" aria-live="polite"></div>
     <?php endif; ?>
 </section>
+<section class="work-panel valuation-tab-panel" id="valuationApprovedPanel" role="tabpanel" aria-labelledby="valuationApprovedTab" hidden>
+    <div class="table-responsive">
+        <table class="table align-middle mb-0">
+            <thead><tr><th scope="col">Fecha</th><th scope="col">Central</th><th scope="col">Acciones</th></tr></thead>
+            <tbody>
+            <?php foreach ($approvedRecords as $item):
+                $approvalLink = ['sede' => $item['central'], 'turno' => $item['turno'], 'mes' => substr($item['fecha_inicio'], 0, 7)];
+                if ($item['periodo_tipo'] === 'rango') $approvalLink += ['desde' => $item['fecha_inicio'], 'hasta' => $item['fecha_fin']];
+                $centralLabel = ['ventanilla' => 'Ventanilla', 'santa_rosa' => 'Santa Rosa', 'consolidado' => 'Ventanilla y Santa Rosa'][$item['central']] ?? $item['central'];
+                $turnoLabel = ['dia' => 'Día', 'noche' => 'Noche', 'ambos' => 'Ambos turnos'][$item['turno']] ?? $item['turno'];
+            ?>
+                <tr>
+                    <td><?= e(date('d/m/Y', strtotime($item['fecha_inicio']))) ?> - <?= e(date('d/m/Y', strtotime($item['fecha_fin']))) ?></td>
+                    <td><?= e($centralLabel) ?> · <?= e($turnoLabel) ?></td>
+                    <td class="text-nowrap">
+                        <a class="btn btn-sm btn-outline-primary" href="?<?= e(http_build_query($approvalLink)) ?>" title="Ver valorización" aria-label="Ver valorización"><i class="fa-solid fa-eye" aria-hidden="true"></i></a>
+                        <a class="btn btn-sm btn-outline-primary" href="?<?= e(http_build_query($approvalLink + ['pdf_interno' => '1'])) ?>" target="valuationApprovedPdfFrame" title="Descargar PDF interno" aria-label="Descargar PDF interno"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i></a>
+                    </td>
+                </tr>
+            <?php endforeach; ?>
+            <?php if (!$approvedRecords): ?><tr><td colspan="3" class="valuation-approved-empty">No hay valorizaciones aprobadas.</td></tr><?php endif; ?>
+            </tbody>
+        </table>
+    </div>
+    <iframe name="valuationApprovedPdfFrame" title="Generación del PDF interno" hidden></iframe>
+    <?php if ($approvalPages > 1): ?><nav class="d-flex justify-content-end align-items-center gap-2 mt-3" aria-label="Páginas de valorizaciones aprobadas"><?php if ($approvalPage > 1): ?><a class="btn btn-outline-secondary btn-sm" href="?<?= e(http_build_query(['pestana' => 'aprobadas', 'pagina_aprobadas' => $approvalPage - 1])) ?>">Anterior</a><?php endif; ?><span>Página <?= $approvalPage ?> de <?= $approvalPages ?></span><?php if ($approvalPage < $approvalPages): ?><a class="btn btn-outline-secondary btn-sm" href="?<?= e(http_build_query(['pestana' => 'aprobadas', 'pagina_aprobadas' => $approvalPage + 1])) ?>">Siguiente</a><?php endif; ?></nav><?php endif; ?>
+</section>
+<?php if (!is_personal_role()): ?>
+<div class="modal fade" id="valuationApprovalModal" tabindex="-1" aria-labelledby="valuationApprovalTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><form class="modal-content" method="post"><div class="modal-header"><h2 class="modal-title fs-5" id="valuationApprovalTitle"><?= $approved ? 'Desaprobar período' : 'Aprobar período' ?></h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div><div class="modal-body"><p>¿Confirma que desea <?= $approved ? 'desaprobar' : 'aprobar' ?> este período?</p><p class="mb-1"><strong>Período:</strong> <?= e(date('d/m/Y', strtotime($start))) ?> - <?= e(date('d/m/Y', strtotime($end))) ?></p><p class="mb-1"><strong>Central:</strong> <?= e($siteName) ?></p><p class="mb-1"><strong>Turno:</strong> <?= e(['dia' => 'Día', 'noche' => 'Noche', 'ambos' => 'Ambos turnos'][$shift]) ?></p><p class="text-muted small mb-0">Incluye todas las maquinarias de esta selección.</p><input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>"><input type="hidden" name="valuation_approval" value="<?= $approved ? 'desaprobar' : 'aprobar' ?>"><?php foreach (['central' => $site, 'turno' => $shift, 'periodo_tipo' => $periodMode, 'fecha_inicio' => $start, 'fecha_fin' => $end] as $key => $value): ?><input type="hidden" name="<?= e($key) ?>" value="<?= e($value) ?>"><?php endforeach; ?></div><div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button type="submit" class="btn <?= $approved ? 'btn-danger' : 'btn-success' ?>"><?= $approved ? 'Desaprobar' : 'Aprobar' ?></button></div></form></div></div>
+<?php endif; ?>
+<script>
+(() => {
+    const tabs = [...document.querySelectorAll('.valuation-tab[role="tab"]')];
+    const shifts = document.querySelector('.valuation-shifts');
+    const title = document.getElementById('valuationPageTitle');
+    function activate(tab, focus = false) {
+        tabs.forEach(item => {
+            const selected = item === tab;
+            item.setAttribute('aria-selected', String(selected));
+            item.tabIndex = selected ? 0 : -1;
+            document.getElementById(item.getAttribute('aria-controls')).hidden = !selected;
+        });
+        if (shifts) shifts.hidden = tab.id !== 'valuationTab';
+        if (title) title.textContent = tab.id === 'valuationTab' ? 'Valorizaciones' : 'Valorizaciones aprobadas';
+        if (focus) tab.focus();
+    }
+    tabs.forEach((tab, index) => {
+        tab.addEventListener('click', () => activate(tab));
+        tab.addEventListener('keydown', event => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            activate(tabs[(index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length], true);
+        });
+    });
+    if (new URLSearchParams(location.search).get('pestana') === 'aprobadas') activate(document.getElementById('valuationApprovedTab'));
+})();
+</script>
+<div class="modal fade" id="valuationAddFieldModal" tabindex="-1" aria-labelledby="valuationAddFieldTitle" aria-hidden="true"><div class="modal-dialog modal-dialog-centered"><form class="modal-content" id="valuationAddFieldForm"><div class="modal-header"><h2 class="modal-title fs-5" id="valuationAddFieldTitle">Agregar campo numérico</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button></div><div class="modal-body"><label class="form-label" for="valuationFieldName">Nombre del campo</label><input class="form-control" id="valuationFieldName" maxlength="100" required><div class="form-text">El importe ingresado se sumará al total.</div><div class="text-danger mt-2" id="valuationFieldError" role="alert"></div></div><div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-primary" type="submit">Agregar campo</button></div></form></div></div>
+<script>
+document.getElementById('valuationAddFieldForm').addEventListener('submit', async function(event) {
+    event.preventDefault(); const button = this.querySelector('[type=submit]'); const error = document.getElementById('valuationFieldError'); error.textContent = ''; button.disabled = true;
+    const body = new FormData(); body.set('csrf_token', <?= json_encode(csrf_token()) ?>); body.set('accion', 'crear'); body.set('nombre', document.getElementById('valuationFieldName').value.trim());
+    try { const response = await fetch(<?= json_encode(APP_URL . '/servicios/empresa_maquirenta/valorizacion_campos_adicionales.php') ?>, {method:'POST', body, credentials:'same-origin'}); const data = await response.json(); if (!response.ok || !data.ok) throw new Error(data.message || 'No se pudo agregar el campo.'); location.reload(); }
+    catch (e) { error.textContent = e.message; button.disabled = false; }
+});
+</script>
 <script type="module" src="<?= e(APP_URL . '/recursos/js/maquirenta_valorizaciones_pdf.js') ?>"></script>
 <script type="module" src="<?= e(APP_URL . '/recursos/js/maquirenta_valorizaciones_cliente_pdf.js') ?>"></script>
 <script>
@@ -445,7 +595,7 @@ require __DIR__ . '/../../includes/header.php';
         checkbox.checked = included;
         checkbox.title = included ? 'Incluido: desmarcar para excluir' : 'Excluido: marcar para contabilizar';
         row.classList.toggle('is-blocked', !included);
-        row.querySelectorAll('[data-hours], [data-mobilization], [data-equipment-rate], [data-supervisor-rate], [data-equipment-cost], [data-equipment-name]').forEach(input => { input.disabled = !included; });
+        row.querySelectorAll('[data-hours], [data-mobilization], [data-equipment-rate], [data-supervisor-rate], [data-equipment-cost], [data-equipment-name], [data-extra-field]').forEach(input => { input.disabled = !included; });
     };
     const update = () => {
         let monthTotal = 0;
@@ -454,14 +604,14 @@ require __DIR__ . '/../../includes/header.php';
             const rows = [...panel.querySelectorAll('.valuation-equipment')].filter(row => row.dataset.group === date);
             const included = rows.filter(row => row.querySelector('[data-counted]').checked);
             let equipmentTotal = 0;
-            let mobilizationTotal = 0;
+            let mobilizationTotal = 0; let extraTotal = 0;
             rows.forEach(row => {
                 const costInput = row.querySelector('[data-equipment-cost]');
                 const calculated = value(row.querySelector('[data-hours]')) * value(row.querySelector('[data-equipment-rate]'));
                 if (costInput.dataset.override !== '1' && document.activeElement !== costInput) costInput.value = calculated.toFixed(2);
                 const cost = row.querySelector('[data-counted]').checked ? (costInput.dataset.override === '1' ? value(costInput) : calculated) : 0;
                 equipmentTotal += cost;
-                if (row.querySelector('[data-counted]').checked) mobilizationTotal += value(row.querySelector('[data-mobilization]'));
+                if (row.querySelector('[data-counted]').checked) { mobilizationTotal += value(row.querySelector('[data-mobilization]')); row.querySelectorAll('[data-extra-field]').forEach(input => { extraTotal += value(input); }); }
             });
             const supervisorHours = included.length ? Math.max(...included.map(row => value(row.querySelector('[data-hours]')))) : 0;
             const sharedRow = rows.find(row => row.querySelector('[data-supervisor-cost]'));
@@ -470,9 +620,10 @@ require __DIR__ . '/../../includes/header.php';
             if (supervisorInput.dataset.override !== '1' && document.activeElement !== supervisorInput) supervisorInput.value = calculatedSupervisor.toFixed(2);
             const supervisorCost = included.length ? (supervisorInput.dataset.override === '1' ? value(supervisorInput) : calculatedSupervisor) : 0;
             const totalInput = sharedRow.querySelector('[data-day-total]');
-            const calculatedTotal = included.length ? equipmentTotal + mobilizationTotal + supervisorCost - value(sharedRow.querySelector('[data-discount]')) : 0;
-            if (totalInput.dataset.override !== '1' && document.activeElement !== totalInput) totalInput.value = calculatedTotal.toFixed(2);
-            const dayTotal = included.length ? (totalInput.dataset.override === '1' ? value(totalInput) : calculatedTotal) : 0;
+            const calculatedTotal = included.length ? equipmentTotal + mobilizationTotal + extraTotal + supervisorCost - value(sharedRow.querySelector('[data-discount]')) : 0;
+            const overriddenTotal = Number(totalInput.dataset.baseOverride || 0) + extraTotal;
+            if (document.activeElement !== totalInput) totalInput.value = (totalInput.dataset.override === '1' ? overriddenTotal : calculatedTotal).toFixed(2);
+            const dayTotal = included.length ? (totalInput.dataset.override === '1' ? overriddenTotal : calculatedTotal) : 0;
             const dayBlocked = included.length === 0;
             const supervisorCell = sharedRow.querySelector('[data-supervisor-cost]');
             const discountCell = sharedRow.querySelector('[data-day-discount-cell]');
@@ -494,7 +645,7 @@ require __DIR__ . '/../../includes/header.php';
                 if (row.dataset.group === source.dataset.group && row !== source) row.querySelector('[data-supervisor-rate]').value = event.target.value;
             });
         }
-        if (event.target.matches('[data-hours], [data-mobilization], [data-equipment-rate], [data-supervisor-rate], [data-discount], [data-equipment-cost], [data-supervisor-cost], [data-day-total]')) update();
+        if (event.target.matches('[data-hours], [data-mobilization], [data-equipment-rate], [data-supervisor-rate], [data-discount], [data-equipment-cost], [data-supervisor-cost], [data-day-total], [data-extra-field]')) update();
     });
     panel.querySelectorAll('[data-hours], [data-equipment-rate], [data-supervisor-rate], [data-discount], [data-observations], [data-mobilization], [data-equipment-name]').forEach(input => {
         input.dataset.savedValue = input.value;
@@ -623,6 +774,23 @@ require __DIR__ . '/../../includes/header.php';
     });
     panel.addEventListener('change', async event => {
         const input = event.target;
+        if (!input.matches('[data-extra-field]')) return;
+        const row = input.closest('.valuation-equipment');
+        if (!input.checkValidity()) { input.value = input.dataset.savedValue; update(); saveStatus.textContent = 'Ingrese un importe v?lido.'; saveStatus.classList.add('is-error'); return; }
+        const body = new FormData();
+        body.set('csrf_token', csrfToken); body.set('accion', 'valor'); body.set('sede', row.dataset.site);
+        body.set('charla_id', row.dataset.sourceId); body.set('campo_id', input.dataset.extraField); body.set('valor', input.value.trim());
+        input.disabled = true; saveStatus.classList.remove('is-error'); saveStatus.textContent = 'Guardando cambio?';
+        try {
+            const response = await fetch(<?= json_encode(APP_URL . '/servicios/empresa_maquirenta/valorizacion_campos_adicionales.php') ?>, {method:'POST', body, credentials:'same-origin'});
+            const result = await response.json();
+            if (!response.ok || !result.ok) throw new Error(result.message || 'No se pudo guardar el importe.');
+            input.dataset.savedValue = input.value; saveStatus.textContent = 'Cambio guardado.';
+        } catch (error) { input.value = input.dataset.savedValue; saveStatus.textContent = error.message; saveStatus.classList.add('is-error'); }
+        finally { input.disabled = !row.querySelector('[data-counted]').checked; update(); }
+    });
+    panel.addEventListener('change', async event => {
+        const input = event.target;
         if (!input.matches('[data-equipment-cost], [data-supervisor-cost], [data-day-total]')) return;
         if (!input.checkValidity()) {
             input.value = input.dataset.savedValue;
@@ -637,7 +805,11 @@ require __DIR__ . '/../../includes/header.php';
         body.set('sede', row.dataset.site);
         body.set('charla_id', row.dataset.sourceId);
         body.set('campo', field);
-        body.set('valor', input.value.trim());
+        const rawOverride = input.value.trim();
+        const extraSum = field === 'total' ? [...panel.querySelectorAll('.valuation-equipment')].filter(item => item.dataset.group === row.dataset.group && item.querySelector('[data-counted]').checked).reduce((sum, item) => sum + [...item.querySelectorAll('[data-extra-field]')].reduce((n, extra) => n + value(extra), 0), 0) : 0;
+        if (field === 'total' && rawOverride !== '' && Number(rawOverride) < extraSum) { input.value = input.dataset.savedValue; saveStatus.textContent = 'El total no puede ser menor que los campos adicionales.'; saveStatus.classList.add('is-error'); return; }
+        const savedOverride = field === 'total' && rawOverride !== '' ? (Number(rawOverride) - extraSum).toFixed(2) : rawOverride;
+        body.set('valor', savedOverride);
         input.disabled = true;
         saveStatus.classList.remove('is-error');
         saveStatus.textContent = 'Guardando ajuste…';
@@ -645,7 +817,8 @@ require __DIR__ . '/../../includes/header.php';
             const response = await fetch(saveUrl, {method: 'POST', body, credentials: 'same-origin'});
             const result = await response.json();
             if (!response.ok || !result.ok) throw new Error(result.message || 'No se pudo guardar el ajuste.');
-            input.dataset.override = input.value.trim() === '' ? '0' : '1';
+            input.dataset.override = rawOverride === '' ? '0' : '1';
+            if (field === 'total') input.dataset.baseOverride = savedOverride;
             input.blur();
             update();
             input.dataset.savedValue = input.value;
@@ -659,6 +832,8 @@ require __DIR__ . '/../../includes/header.php';
             input.disabled = false;
         }
     });
+    panel.querySelectorAll('[data-day-total]').forEach(input => { input.dataset.baseOverride = input.value; });
+    panel.querySelectorAll('[data-extra-field]').forEach(input => { input.dataset.savedValue = input.value; });
     update();
     panel.querySelectorAll('[data-equipment-cost], [data-supervisor-cost], [data-day-total]').forEach(input => { input.dataset.savedValue = input.value; });
 })();

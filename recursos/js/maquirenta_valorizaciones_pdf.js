@@ -44,9 +44,11 @@ if (button) {
             };
             const draw = (text, x, baseline, size = 7, selectedFont = font, max = width) => page.drawText(fit(text, size, max, selectedFont), {x, y: baseline, size, font: selectedFont, color: black});
             const line = (x1, y1, x2, y2) => page.drawLine({start:{x:x1,y:y1}, end:{x:x2,y:y2}, thickness:.5, color:border});
-            const proportions = [49,80,67,47,61,62,63,64,49,53,68];
+            const extraNames = [...panel.querySelectorAll('[data-extra-field-name]')].map(item => item.textContent.trim());
+            const proportions = [49,80,67,...extraNames.map(() => 60),47,61,62,63,64,49,53,68];
+            const supervisorIndex = 7 + extraNames.length;
             const columns = proportions.map(value => value * (width - 2 * margin) / proportions.reduce((a,b) => a+b, 0));
-            const labels = ['Fecha','Equipo','Movilización y desmovilización','Horas de trabajo','Costo por hora del equipo','Costo hora supervisor + RT','Costo por día del equipo','Costo día supervisor + RT','Descuento','Total','Observaciones'];
+            const labels = ['Fecha','Equipo','Movilización y desmovilización',...extraNames,'Horas de trabajo','Costo por hora del equipo','Costo hora supervisor + RT','Costo por día del equipo','Costo día supervisor + RT','Descuento','Total','Observaciones'];
             const tableWidth = columns.reduce((a,b) => a+b, 0);
             const wrap = (value, size, max, selectedFont = font) => {
                 const words = safe(value).trim().split(/\s+/).filter(Boolean);
@@ -107,19 +109,19 @@ if (button) {
                 const visible=group.filter(row=>!row.hidden);
                 const shared=group.find(row=>row.querySelector('[data-day-total]'));
                 if(!visible.length || !shared) continue;
-                const supervisorX = margin + columns.slice(0, 7).reduce((sum, column) => sum + column, 0);
+                const supervisorX = margin + columns.slice(0, supervisorIndex).reduce((sum, column) => sum + column, 0);
                 let supervisorTop = y;
                 const drawSupervisorCell = () => {
                     const cellHeight = supervisorTop - y;
                     if (cellHeight <= 0) return;
-                    page.drawRectangle({x:supervisorX,y,width:columns[7],height:cellHeight,color:rgb(.965,.965,.965),borderColor:border,borderWidth:.5});
+                    page.drawRectangle({x:supervisorX,y,width:columns[supervisorIndex],height:cellHeight,color:rgb(.965,.965,.965),borderColor:border,borderWidth:.5});
                     const value = shared.querySelector('[data-supervisor-cost]')?.value || '';
-                    draw(value, supervisorX + 3, y + cellHeight / 2 - 2, 6, font, columns[7] - 6);
+                    draw(value, supervisorX + 3, y + cellHeight / 2 - 2, 6, font, columns[supervisorIndex] - 6);
                 };
                 for(const [index,row] of visible.entries()) {
                     const text=selector=>row.querySelector(selector)?.value || '';
                     const sharedText=selector=>index===0 ? (shared.querySelector(selector)?.value || '') : '';
-                    const cells=[row.cells[2].textContent,row.dataset.equipment,text('[data-mobilization]'),text('[data-hours]'),text('[data-equipment-rate]'),text('[data-supervisor-rate]'),text('[data-equipment-cost]'),'',sharedText('[data-discount]'),sharedText('[data-day-total]'),sharedText('[data-observations]')];
+                    const cells=[row.cells[2].textContent,row.dataset.equipment,text('[data-mobilization]'),...[...row.querySelectorAll('[data-extra-field]')].map(input => input.value),text('[data-hours]'),text('[data-equipment-rate]'),text('[data-supervisor-rate]'),text('[data-equipment-cost]'),'',sharedText('[data-discount]'),sharedText('[data-day-total]'),sharedText('[data-observations]')];
                     const lines=cells.map((cell,i)=>wrap(cell,6,columns[i]-6));
                     const rowHeight=Math.max(14,Math.max(...lines.map(item=>item.length))*7+6);
                     if(y-rowHeight<width*images[1].height/images[1].width+30) {
@@ -145,4 +147,12 @@ if (button) {
             alert(error.message || 'No se pudo generar el PDF.');
         } finally { button.disabled=false; }
     });
+
+    // El enlace de una aprobación carga primero su período y luego usa el PDF existente.
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('pdf_interno') === '1') {
+        url.searchParams.delete('pdf_interno');
+        history.replaceState(history.state, '', url);
+        if (!button.disabled) button.click();
+    }
 }
