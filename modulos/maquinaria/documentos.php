@@ -2,7 +2,7 @@
 require_once __DIR__ . '/../../includes/security.php';
 require_once __DIR__ . '/../../config/database.php';
 require_module_access('maquinaria.documentos');
-$stmtMaquinarias = db()->query("SELECT m.id, m.equipo, m.serie_placa, c.name AS empresa
+$stmtMaquinarias = db()->query("SELECT m.id, m.equipo, m.marca, m.serie_placa, c.name AS empresa
     FROM maquinarias m
     LEFT JOIN companies c ON c.id = m.company_id
     WHERE m.estado = 1
@@ -27,11 +27,11 @@ require __DIR__ . '/../../includes/header.php';
 </div>
 
 <div class="work-panel mb-3">
-    <label class="form-label">Buscar por equipo, serie o placa</label>
+    <label class="form-label" for="machineSearch">Buscar por equipo, marca, serie o placa</label>
     <select class="form-select" id="machineSearch">
             <option value=""></option>
             <?php foreach ($maquinarias as $maquinaria): ?>
-                <option value="<?= (int) $maquinaria['id'] ?>" <?= $selectedMaquinariaId === (int) $maquinaria['id'] ? 'selected' : '' ?>><?= e($maquinaria['equipo'] . ' - ' . $maquinaria['serie_placa'] . (!empty($maquinaria['empresa']) ? ' - ' . $maquinaria['empresa'] : '')) ?></option>
+                <option value="<?= (int) $maquinaria['id'] ?>" <?= $selectedMaquinariaId === (int) $maquinaria['id'] ? 'selected' : '' ?>><?= e($maquinaria['equipo'] . (!empty($maquinaria['marca']) ? ' - ' . $maquinaria['marca'] : '') . ' - ' . $maquinaria['serie_placa'] . (!empty($maquinaria['empresa']) ? ' - ' . $maquinaria['empresa'] : '')) ?></option>
             <?php endforeach; ?>
         </select>
 </div>

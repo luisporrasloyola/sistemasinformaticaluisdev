@@ -5551,7 +5551,7 @@ function initMaquinariaDocumentos() {
         $('#machineSearch').select2({
             theme: 'bootstrap4',
             width: '100%',
-            placeholder: 'Escriba equipo, serie o placa',
+            placeholder: 'Escriba equipo, marca, serie o placa',
             ajax: {
                 url: `${BASE_URL}/servicios/buscar_maquinaria.php`,
                 dataType: 'json',
