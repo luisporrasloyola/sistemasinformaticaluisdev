@@ -29,15 +29,18 @@ $customComplete = "(SELECT COUNT(*) FROM client_pmi_custom_requirements r JOIN c
 $totalDocs = "($requirementsTotal + $formatsTotal + $customTotal)";
 $completeDocs = "($requirementsComplete + $formatsComplete + $customComplete)";
 $today = date('Y-m-d');
-// Los pases anteriores sin fecha de fin conservan su disponibilidad hasta registrar una.
-$eligible = "((h.has_pass=1 AND h.pass_file_path IS NOT NULL AND h.pass_file_path <> '') OR ($totalDocs > 0 AND 200 * $completeDocs >= 199 * $totalDocs))";
+// Un pase vencido excluye la habilitación de esta vista, incluso con documentos completos.
+// Los pases históricos sin fecha de fin siguen disponibles hasta registrar una.
+$hasPass = "(COALESCE(h.has_pass,0)=1 AND h.pass_file_path IS NOT NULL AND h.pass_file_path <> '')";
+$passNotExpired = "(h.pass_end_date IS NULL OR h.pass_end_date = '0000-00-00' OR h.pass_end_date >= " . db()->quote($today) . ")";
+$eligible = "((NOT $hasPass OR $passNotExpired) AND ($hasPass OR ($totalDocs > 0 AND 200 * $completeDocs >= 199 * $totalDocs)))";
 $positionsJoin = " LEFT JOIN (SELECT hp.habilitation_id, p.id, p.name
     FROM client_pmi_habilitation_positions hp
     JOIN client_pmi_habilitations ph ON ph.id=hp.habilitation_id AND ph.area='personal'
     JOIN worker_positions wp ON wp.worker_id=ph.subject_id AND wp.position_id=hp.position_id
     JOIN client_pmi_general_positions gp ON gp.client_id=ph.client_id AND gp.project_id=ph.project_id AND gp.position_id=hp.position_id
     JOIN positions p ON p.id=hp.position_id) pos ON pos.habilitation_id=h.id";
-$passCondition = $passFilter === 'con' ? "(h.has_pass=1 AND h.pass_file_path IS NOT NULL AND h.pass_file_path <> '')"
+$passCondition = $passFilter === 'con' ? "(COALESCE(h.has_pass,0)=1 AND h.pass_file_path IS NOT NULL AND h.pass_file_path <> '')"
     : ($passFilter === 'sin' ? "(COALESCE(h.has_pass,0)<>1 OR h.pass_file_path IS NULL OR h.pass_file_path='')" : '1=1');
 $dateCondition = '1=1';
 if ($dateError !== '') {
