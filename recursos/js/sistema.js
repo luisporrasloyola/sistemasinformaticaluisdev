@@ -3545,6 +3545,11 @@ function initRequirementsModule() {
         requirementEnd.value = presetEnd(requirementStart.value, button.dataset.preset);
         syncPresets();
     }));
+    document.getElementById('requirementStartTodayBtn')?.addEventListener('click', () => {
+        requirementStart.value = localDateValue();
+        requirementStart.dispatchEvent(new Event('input', { bubbles: true }));
+        requirementStart.dispatchEvent(new Event('change', { bubbles: true }));
+    });
     requirementStart.addEventListener('input', syncPresets);
     requirementEnd.addEventListener('input', syncPresets);
     document.getElementById('requirementModal').addEventListener('show.bs.modal', syncPresets);
