@@ -50,14 +50,15 @@ require __DIR__ . '/includes/header.php';
         <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
         <div class="login-logo-wrap">
             <img class="login-brand-logo" src="<?= e(APP_URL) ?>/img/logolife_transparente.webp" alt="Logo Life Maquinarias" width="80" height="80">
+            <div class="login-brand-name">LIFE<span>MAQUINARIAS</span></div>
         </div>
         <div class="login-heading">
             <span class="login-eyebrow">PORTAL CORPORATIVO</span>
-            <h1>Bienvenido a Life</h1>
-            <p>Ingresa para gestionar tu equipo y su documentaci&oacute;n.</p>
+            <h1>Bienvenido de nuevo</h1>
+            <p>Accede a la gesti&oacute;n de personal, equipos y documentaci&oacute;n.</p>
         </div>
         <?php if ($error): ?>
-            <div class="alert <?= e($alertClass) ?>"><?= e($error) ?></div>
+            <div class="alert <?= e($alertClass) ?>" role="alert"><?= e($error) ?></div>
         <?php endif; ?>
         <div class="mb-3">
             <label class="form-label" for="loginEmail">Correo electr&oacute;nico</label>
@@ -69,20 +70,22 @@ require __DIR__ . '/includes/header.php';
         </div>
         <div class="mb-4">
             <label class="form-label" for="loginPassword">Contrase&ntilde;a</label>
-            <div class="input-group login-input-group">
+            <div class="input-group login-input-group login-password-group">
                 <span class="input-group-text"><i class="fa-solid fa-lock"></i></span>
                 <input class="form-control" type="password" name="password" id="loginPassword" autocomplete="current-password" placeholder="Ingrese su contrase&ntilde;a" required>
+                <button class="login-password-toggle" type="button" id="loginPasswordToggle" aria-label="Mostrar contraseña" aria-controls="loginPassword" aria-pressed="false"><i class="fa-regular fa-eye" aria-hidden="true"></i></button>
             </div>
             <div class="invalid-feedback">Ingrese su contrase&ntilde;a.</div>
         </div>
-        <button class="btn btn-primary w-100" type="submit"><i class="fa-solid fa-right-to-bracket"></i>Ingresar al Panel</button>
+        <button class="btn btn-primary w-100 login-submit" type="submit"><span>Ingresar al panel</span><i class="fa-solid fa-arrow-right" aria-hidden="true"></i></button>
     </form>
     <div class="login-photo-panel" aria-label="Grúa de Life Maquinarias en operación">
         <div class="login-photo-caption">
             <span class="login-eyebrow">LIFE MAQUINARIAS</span>
-            <h2>Experiencia que eleva<br>cada proyecto.</h2>
+            <h2>Experiencia que eleva<br><span>cada proyecto.</span></h2>
             <p>Equipos de izaje y un equipo humano comprometido.</p>
         </div>
     </div>
 </div>
+<script defer src="<?= e(APP_URL) ?>/recursos/js/ingreso.js?v=<?= filemtime(__DIR__ . '/recursos/js/ingreso.js') ?>"></script>
 <?php require __DIR__ . '/includes/footer.php'; ?>
