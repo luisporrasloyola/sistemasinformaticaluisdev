@@ -13,4 +13,7 @@ $row = $stmt->fetch();
 if (!$row) {
     json_response(['ok' => false, 'message' => 'No se encontro la maquinaria.'], 404);
 }
+$contacts = db()->prepare('SELECT name, position, phone, email FROM maquinaria_contactos WHERE maquinaria_id = :id ORDER BY sort_order, id');
+$contacts->execute(['id' => $id]);
+$row['contactos'] = $contacts->fetchAll();
 json_response(['ok' => true, 'maquinaria' => $row]);

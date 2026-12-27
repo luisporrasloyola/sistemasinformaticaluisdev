@@ -1,0 +1,61 @@
+/* Estilos exclusivos del ingreso al portal. */
+.auth-wrap {
+    padding: 0;
+    background: #101820;
+    display: block;
+}
+.login-panel.login-panel-centered {
+    width: 100%;
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: grid;
+    grid-template-columns: minmax(390px, 38%) minmax(0, 1fr);
+}
+.login-panel-centered .login-card {
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: clamp(20px, 4vh, 48px) clamp(32px, 4.5vw, 80px);
+    border: 0;
+    border-top: 5px solid #ffbf00;
+    border-radius: 0;
+    background: #fff;
+    box-shadow: none;
+    min-width: 0;
+}
+.login-logo-wrap { justify-content: flex-start; margin-bottom: 28px; }
+.login-brand-logo { width: 106px; height: 106px; }
+.login-heading { text-align: left; margin-bottom: 30px; }
+.login-eyebrow { display: block; font-size: .66rem; font-weight: 800; letter-spacing: .16em; color: #7a6319; margin-bottom: 12px; }
+.login-heading h1 { font-size: clamp(1.6rem, 2.2vw, 2.15rem); font-weight: 800; letter-spacing: -.045em; line-height: 1.15; color: #17202a; margin-bottom: 12px; }
+.login-heading p { color: #667180; line-height: 1.65; font-size: .87rem; margin: 0; max-width: 320px; }
+.login-panel-centered .form-label { color: #344050; font-size: .78rem; font-weight: 600; }
+.login-input-group .input-group-text,
+.login-panel-centered .login-input-group .form-control { background: #f7f8fa; border-color: #dce1e6; min-height: 50px; }
+.login-panel-centered .login-input-group .form-control { font-size: .86rem; }
+.login-input-group:focus-within { box-shadow: 0 0 0 3px rgba(255, 191, 0, .18); }
+.login-panel-centered .login-input-group:focus-within .input-group-text,
+.login-panel-centered .login-input-group:focus-within .form-control { border-color: #b88b00; background: #fff; }
+.login-panel-centered .btn-primary { background: #ffbf00; border-color: #ffbf00; color: #171b20; box-shadow: 0 6px 18px rgba(170, 124, 0, .15); border-radius: 8px; min-height: 50px; font-weight: 750; }
+.login-panel-centered .btn-primary:hover { background: #ebaf00; border-color: #ebaf00; color: #171b20; }
+.login-panel-centered .btn-primary:focus-visible { background: #ffbf00; border-color: #846300; color: #171b20; outline: 3px solid #846300; outline-offset: 3px; }
+.login-photo-panel { position: relative; min-height: 0; background: linear-gradient(180deg, rgba(12, 20, 28, .1) 35%, rgba(12, 20, 28, .88) 100%), url('../../img/maquinaria3.webp') center center / cover no-repeat; }
+.login-photo-caption { position: absolute; bottom: 8%; left: 8%; right: 7%; color: white; }
+.login-photo-caption .login-eyebrow { color: #ffcf40; }
+.login-photo-caption h2 { font-size: clamp(2rem, 3.5vw, 3.8rem); color: #fff; font-weight: 750; letter-spacing: -.04em; line-height: 1.12; margin: 0 0 18px; }
+.login-photo-caption p { color: #e0e4e8; font-size: .9rem; line-height: 1.6; margin: 0; }
+@media (max-height: 720px) and (min-width: 768px) {
+    .login-logo-wrap { margin-bottom: 16px; }
+    .login-brand-logo { width: 80px; height: 80px; }
+    .login-heading { margin-bottom: 20px; }
+}
+@media (max-width: 767px) {
+    .auth-wrap { padding: 24px 16px; display: grid; place-items: center; background: linear-gradient(rgba(12, 20, 28, .58), rgba(12, 20, 28, .76)), url('../../img/maquinaria3.webp') 64% center / cover no-repeat; }
+    .login-panel.login-panel-centered { display: block; width: min(420px, 100%); min-height: auto; }
+    .login-panel-centered .login-card { padding: 30px 26px; border-radius: 16px; box-shadow: 0 20px 60px rgba(0,0,0,.25); }
+    .login-photo-panel { display: none; }
+    .login-logo-wrap { margin-bottom: 20px; }
+    .login-brand-logo { width: 84px; height: 84px; }
+    .login-heading { margin-bottom: 24px; }
+}

@@ -2335,7 +2335,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (window.jQuery && $.fn.DataTable) {
         $('.data-table').DataTable({
-            language: { url: 'https://cdn.datatables.net/plug-ins/1.13.8/i18n/es-ES.json' },
+            language: { url: `${BASE_URL}/recursos/vendor/datatables/es-ES.json?v=1.13.8` },
             responsive: true
         });
     }
@@ -4376,7 +4376,7 @@ function renderRequirementAudit(row, activity) {
     }
 
     box.classList.remove('d-none');
-    if (title) title.textContent = `Historial de observaciones (${entries.length})`;
+    if (title) title.textContent = `Historial de acotaciones (${entries.length})`;
     list.innerHTML = `<div class="observation-timeline">${entries.map((entry) => `
         <article class="observation-entry">
             <div class="observation-entry-header">
@@ -4480,10 +4480,10 @@ function setRequirementObservationVisibility(viewMode) {
     observations.disabled = readOnlyMode || !canManage || !visible;
     observations.classList.toggle('observation-input-locked', observations.disabled);
     observations.placeholder = canManage
-        ? 'Escriba una nueva observación...'
-        : 'No tiene autorización para agregar observaciones a este requisito.';
+        ? 'Escriba una nueva acotación...'
+        : 'No tiene autorización para agregar acotaciones a este requisito.';
     if (label) {
-        label.textContent = 'Nueva observación';
+        label.textContent = 'Acotaciones';
     }
 }
 
@@ -5651,6 +5651,11 @@ async function loadMachine(id) {
     document.getElementById('machineDocumentsWorkspace').classList.remove('d-none');
     document.getElementById('machinePhoto').src = machine.foto_path ? `${BASE_URL}/${machine.foto_path}` : `${BASE_URL}/recursos/imagen_referencial.php`;
     document.getElementById('machineEquipo').textContent = machine.equipo || '';
+    document.getElementById('machineMarca').textContent = machine.marca || '-';
+    const contacts = machine.contactos || [];
+    document.getElementById('machineContacto').innerHTML = contacts.length
+        ? contacts.map(contact => `<div class="mb-2"><strong>${escapeHtml(contact.name || '')}</strong>${[contact.position, contact.phone, contact.email].filter(Boolean).map(value => `<div>${escapeHtml(value)}</div>`).join('')}</div>`).join('')
+        : '-';
     document.getElementById('machineEmpresa').textContent = machine.empresa || '';
     document.getElementById('machineSerie').textContent = machine.serie_placa || '';
     document.getElementById('machineAnio').textContent = machine.anio_equipo || '';
@@ -5665,6 +5670,13 @@ async function loadMachineDocuments() {
     renderMachineDocuments();
 }
 
+function machineDocumentDownloadName(row) {
+    const clean = value => String(value || '').replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '');
+    const original = String(row.archivo_nombre_original || row.archivo_path || '');
+    const extension = original.match(/\.([a-zA-Z0-9]+)$/)?.[1] || 'pdf';
+    return [clean(row.documento) || 'Documento', clean(document.getElementById('machineSerie')?.textContent) || 'Sin placa o serie', clean(document.getElementById('machineEquipo')?.textContent) || 'Equipo'].join(' - ') + '.' + extension;
+}
+
 function renderMachineDocuments() {
     const tbody = document.querySelector('#machineDocumentsTable tbody');
     tbody.innerHTML = '';
@@ -5677,7 +5689,7 @@ function renderMachineDocuments() {
     }
     rows.forEach((row) => {
         const hasPdf = !!row.archivo_path;
-        const downloadName = escapeHtml(row.archivo_nombre_original || `${row.documento}.pdf`);
+        const downloadName = escapeHtml(machineDocumentDownloadName(row));
         const downloadButton = hasPdf
             ? `<a class="btn btn-sm btn-outline-success" href="${BASE_URL}/${row.archivo_path}" download="${downloadName}" title="Descargar documento"><i class="fa-solid fa-download"></i></a>`
             : '';

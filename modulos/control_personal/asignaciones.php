@@ -477,5 +477,5 @@ window.assignmentActivePeriods = <?= json_encode($activeAssignmentPeriods, JSON_
         </div>
     </div>
 </div>
-<script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
+<script src="<?= APP_URL ?>/recursos/vendor/fullcalendar/index.global.min.js?v=6.1.15"></script>
 <?php require __DIR__ . '/../../includes/footer.php'; ?>

@@ -45,7 +45,12 @@ foreach ($rows as $row) {
         continue;
     }
 
-    $baseName = sanitize_download_name($row['documento']);
+    $parts = array_map(static function ($value): string {
+        $value = preg_replace('/[<>:"\/\\\\|?*\x00-\x1F\x7F]/u', ' ', (string) $value);
+        $value = preg_replace('/\s+/u', ' ', $value ?? '');
+        return rtrim(trim($value ?? ''), '. ');
+    }, [$row['documento'], $row['serie_placa'], $row['equipo']]);
+    $baseName = ($parts[0] ?: 'Documento') . ' - ' . ($parts[1] ?: 'Sin placa o serie') . ' - ' . ($parts[2] ?: 'Equipo');
     $original = (string) ($row['archivo_nombre_original'] ?: basename($fullPath));
     $extension = strtolower(pathinfo($original, PATHINFO_EXTENSION)) ?: 'pdf';
     $files[] = [
@@ -101,7 +106,7 @@ function build_zip(array $files): string
         $localHeader = pack('VvvvvvVVVvv',
             0x04034b50,
             20,
-            0,
+            0x0800,
             0,
             $dosTime,
             $dosDate,
@@ -118,7 +123,7 @@ function build_zip(array $files): string
             0x02014b50,
             20,
             20,
-            0,
+            0x0800,
             0,
             $dosTime,
             $dosDate,

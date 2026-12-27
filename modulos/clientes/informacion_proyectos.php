@@ -33,7 +33,9 @@ $today = date('Y-m-d');
 // Los pases históricos sin fecha de fin siguen disponibles hasta registrar una.
 $hasPass = "(COALESCE(h.has_pass,0)=1 AND h.pass_file_path IS NOT NULL AND h.pass_file_path <> '')";
 $passNotExpired = "(h.pass_end_date IS NULL OR h.pass_end_date = '0000-00-00' OR h.pass_end_date >= " . db()->quote($today) . ")";
-$eligible = "((NOT $hasPass OR $passNotExpired) AND ($hasPass OR ($totalDocs > 0 AND 200 * $completeDocs >= 199 * $totalDocs)))";
+// La vigencia de la habilitación también debe seguir vigente, aunque tenga pase cargado.
+$validityNotExpired = "(h.end_date IS NULL OR h.end_date = '0000-00-00' OR h.end_date >= " . db()->quote($today) . ")";
+$eligible = "($validityNotExpired AND (NOT $hasPass OR $passNotExpired) AND ($hasPass OR ($totalDocs > 0 AND 200 * $completeDocs >= 199 * $totalDocs)))";
 $positionsJoin = " LEFT JOIN (SELECT hp.habilitation_id, p.id, p.name
     FROM client_pmi_habilitation_positions hp
     JOIN client_pmi_habilitations ph ON ph.id=hp.habilitation_id AND ph.area='personal'

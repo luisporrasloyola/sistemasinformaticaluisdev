@@ -326,7 +326,7 @@ require __DIR__ . '/includes/header.php';
                 <option value="sin_estado">SIN ESTADO</option>
             </select>
         </div>
-        <div>
+        <div hidden>
             <label class="form-label">Estado de observación</label>
             <select class="form-select" id="dashboardObservationStateFilter">
                 <option value="">Todos</option>
@@ -428,7 +428,7 @@ require __DIR__ . '/includes/header.php';
     </div>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script src="<?= APP_URL ?>/recursos/vendor/chartjs/chart.umd.js?v=4.4.7"></script>
 <script>
 window.dashboardEjecutivoData = <?= json_encode($chartPayload, JSON_UNESCAPED_UNICODE) ?>;
 window.dashboardCanManageObservations = <?= (is_admin() || is_gestor_role()) ? 'true' : 'false' ?>;

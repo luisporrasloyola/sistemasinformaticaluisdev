@@ -21,7 +21,7 @@ if ($isAdmin) {
 
 require __DIR__ . '/../../includes/header.php';
 ?>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="<?= APP_URL ?>/recursos/vendor/leaflet/leaflet.css?v=1.9.4">
 <div class="page-title">
     <div>
         <h1>Control de asistencia</h1>
@@ -165,7 +165,7 @@ require __DIR__ . '/../../includes/header.php';
 @media(max-width:767.98px){#myScheduleCalendar .fc-header-toolbar{align-items:stretch;gap:.5rem;flex-direction:column}#myScheduleCalendar .fc-toolbar-chunk{display:flex;justify-content:center}}
 </style>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.15/locales-all.global.min.js"></script>
+<script src="<?= APP_URL ?>/recursos/vendor/leaflet/leaflet.js?v=1.9.4"></script>
+<script src="<?= APP_URL ?>/recursos/vendor/fullcalendar/index.global.min.js?v=6.1.15"></script>
+<script src="<?= APP_URL ?>/recursos/vendor/fullcalendar/locales-all.global.min.js?v=6.1.15"></script>
 <?php require __DIR__ . '/../../includes/footer.php'; ?>

@@ -240,13 +240,13 @@ require __DIR__ . '/../../includes/header.php';
                     </div>
                     <div class="col-md-12" id="requirementObservationBlock">
                         <div class="requirement-observation-heading">
-                            <label class="form-label mb-0" id="requirementObservationLabel">Nueva observación</label>
+                            <label class="form-label mb-0" id="requirementObservationLabel">Acotaciones</label>
                             <span class="requirement-observation-state d-none" id="requirementObservationState"></span>
                         </div>
-                        <textarea class="form-control mt-2" name="observations" id="observations" rows="3" maxlength="3000" placeholder="Escriba una nueva observación..."></textarea>
-                        <small class="text-muted d-block mt-1">La nueva observación se agregará al historial sin reemplazar las anteriores.</small>
+                        <textarea class="form-control mt-2" name="observations" id="observations" rows="3" maxlength="3000" placeholder="Escriba una nueva acotación..."></textarea>
+                        <small class="text-muted d-block mt-1">La nueva acotación se agregará al historial sin reemplazar las anteriores.</small>
                         <div class="requirement-audit-box observation-history-box mt-2 d-none" id="requirementAuditBox">
-                            <h6 id="requirementObservationHistoryTitle">Historial de observaciones</h6>
+                            <h6 id="requirementObservationHistoryTitle">Historial de acotaciones</h6>
                             <div id="requirementAuditList"></div>
                         </div>
                     </div>

@@ -48,7 +48,7 @@ $isAdmin = is_admin();
 ?>
 <aside class="sidebar" id="sidebar">
     <div class="brand sidebar-brand">
-        <span class="brand-mark"><i class="fa-solid fa-truck-fast"></i></span>
+        <img class="sidebar-brand-logo" src="<?= e(APP_URL) ?>/img/logolife_transparente.webp" alt="Logo Life Maquinarias" width="36" height="36">
         <div class="brand-copy">
             <div class="brand-title">Life</div>
             <small>Maquinarias</small>
@@ -113,8 +113,8 @@ $isAdmin = is_admin();
                     <i class="fa-solid fa-folder-open"></i><span>Requisitos</span><i class="fa-solid fa-chevron-down nav-caret"></i>
                 </button>
                 <div class="collapse <?= $requisitosOpen ? 'show' : '' ?>" id="requisitosMenuPersonal"><div class="submenu">
-                    <?php if (current_user_can_module('control_personal.personal')): ?><a class="nav-link sub-link <?= $personalOpen ? 'active' : '' ?>" href="<?= APP_URL ?>/modulos/aliados/personal.php"><i class="fa-solid fa-users"></i><span>Personal</span></a><?php endif; ?>
-                    <?php if (current_user_can_module('requisitos.pmi_individual')): ?><a class="nav-link sub-link" href="<?= APP_URL ?>/modulos/requisitos/pmi_individual.php"><i class="fa-solid fa-file-shield"></i><span>PMI Individual</span></a><?php endif; ?>
+                    <?php if (current_user_can_module('control_personal.personal')): ?><a class="nav-link sub-link <?= $personalOpen ? 'active' : '' ?>" href="<?= APP_URL ?>/modulos/aliados/personal.php"><i class="fa-solid fa-users"></i><span>Datos generales</span></a><?php endif; ?>
+                    <?php if (current_user_can_module('requisitos.pmi_individual')): ?><a class="nav-link sub-link" href="<?= APP_URL ?>/modulos/requisitos/pmi_individual.php"><i class="fa-solid fa-file-shield"></i><span>PMI Personal</span></a><?php endif; ?>
                 </div></div>
             <?php endif; ?>
 
@@ -135,8 +135,8 @@ $isAdmin = is_admin();
             </button>
             <div class="collapse <?= $requisitosOpen ? 'show' : '' ?>" id="requisitosMenu">
                 <div class="submenu">
-                    <a class="nav-link sub-link" href="<?= APP_URL ?>/modulos/aliados/personal.php"><i class="fa-solid fa-users"></i><span>Personal</span></a>
-                    <a class="nav-link sub-link" href="<?= APP_URL ?>/modulos/requisitos/pmi_individual.php"><i class="fa-solid fa-file-shield"></i><span>PMI Individual</span></a>
+                    <a class="nav-link sub-link" href="<?= APP_URL ?>/modulos/aliados/personal.php"><i class="fa-solid fa-users"></i><span>Datos generales</span></a>
+                    <a class="nav-link sub-link" href="<?= APP_URL ?>/modulos/requisitos/pmi_individual.php"><i class="fa-solid fa-file-shield"></i><span>PMI Personal</span></a>
                     <a class="nav-link sub-link" href="<?= APP_URL ?>/modulos/requisitos/pmi_masivo.php"><i class="fa-solid fa-file-import"></i><span>Requisito PMI Masivo</span></a>
                 </div>
             </div>
@@ -148,7 +148,7 @@ $isAdmin = is_admin();
                 <div class="submenu">
                     <a class="nav-link sub-link" href="<?= APP_URL ?>/modulos/maquinaria/dashboard.php"><i class="fa-solid fa-chart-pie"></i><span>Dashboard</span></a>
                     <a class="nav-link sub-link" href="<?= APP_URL ?>/modulos/maquinaria/datos_generales.php"><i class="fa-solid fa-clipboard-list"></i><span>Datos generales</span></a>
-                    <a class="nav-link sub-link" href="<?= APP_URL ?>/modulos/maquinaria/documentos.php"><i class="fa-solid fa-file-lines"></i><span>Documentos</span></a>
+                    <a class="nav-link sub-link" href="<?= APP_URL ?>/modulos/maquinaria/documentos.php"><i class="fa-solid fa-file-lines"></i><span>PMI Maquinarias</span></a>
                 </div>
             </div>
 
@@ -262,8 +262,8 @@ $isAdmin = is_admin();
             <?php if (current_user_can_module('requisitos') || current_user_can_module('control_personal.personal')): ?>
                 <button class="nav-link nav-parent <?= $requisitosOpen ? 'active' : 'collapsed' ?>" type="button" data-bs-toggle="collapse" data-bs-target="#requisitosMenuGestor" aria-expanded="<?= $requisitosOpen ? 'true' : 'false' ?>" aria-controls="requisitosMenuGestor"><i class="fa-solid fa-folder-open"></i><span>Requisitos</span><i class="fa-solid fa-chevron-down nav-caret"></i></button>
                 <div class="collapse <?= $requisitosOpen ? 'show' : '' ?>" id="requisitosMenuGestor"><div class="submenu">
-                    <?php if (current_user_can_module('control_personal.personal')): ?><a class="nav-link sub-link" href="<?= APP_URL ?>/modulos/aliados/personal.php"><i class="fa-solid fa-users"></i><span>Personal</span></a><?php endif; ?>
-                    <?php if (current_user_can_module('requisitos.pmi_individual')): ?><a class="nav-link sub-link" href="<?= APP_URL ?>/modulos/requisitos/pmi_individual.php"><i class="fa-solid fa-file-shield"></i><span>PMI Individual</span></a><?php endif; ?>
+                    <?php if (current_user_can_module('control_personal.personal')): ?><a class="nav-link sub-link" href="<?= APP_URL ?>/modulos/aliados/personal.php"><i class="fa-solid fa-users"></i><span>Datos generales</span></a><?php endif; ?>
+                    <?php if (current_user_can_module('requisitos.pmi_individual')): ?><a class="nav-link sub-link" href="<?= APP_URL ?>/modulos/requisitos/pmi_individual.php"><i class="fa-solid fa-file-shield"></i><span>PMI Personal</span></a><?php endif; ?>
                     <?php if (current_user_can_module('requisitos.pmi_masivo')): ?><a class="nav-link sub-link" href="<?= APP_URL ?>/modulos/requisitos/pmi_masivo.php"><i class="fa-solid fa-file-import"></i><span>Requisito PMI Masivo</span></a><?php endif; ?>
                 </div></div>
             <?php endif; ?>
@@ -272,7 +272,7 @@ $isAdmin = is_admin();
                 <div class="collapse <?= $maquinariaOpen ? 'show' : '' ?>" id="maquinariaMenuGestor"><div class="submenu">
                     <?php if (current_user_can_module('maquinaria.dashboard') || current_user_can_module('maquinaria.documentos')): ?><a class="nav-link sub-link" href="<?= APP_URL ?>/modulos/maquinaria/dashboard.php"><i class="fa-solid fa-chart-pie"></i><span>Dashboard</span></a><?php endif; ?>
                     <?php if (current_user_can_module('maquinaria.datos_generales')): ?><a class="nav-link sub-link" href="<?= APP_URL ?>/modulos/maquinaria/datos_generales.php"><i class="fa-solid fa-clipboard-list"></i><span>Datos generales</span></a><?php endif; ?>
-                    <?php if (current_user_can_module('maquinaria.documentos')): ?><a class="nav-link sub-link" href="<?= APP_URL ?>/modulos/maquinaria/documentos.php"><i class="fa-solid fa-file-lines"></i><span>Documentos</span></a><?php endif; ?>
+                    <?php if (current_user_can_module('maquinaria.documentos')): ?><a class="nav-link sub-link" href="<?= APP_URL ?>/modulos/maquinaria/documentos.php"><i class="fa-solid fa-file-lines"></i><span>PMI Maquinarias</span></a><?php endif; ?>
                 </div></div>
             <?php endif; ?>
             <?php if (current_user_can_module('empresa')): ?>

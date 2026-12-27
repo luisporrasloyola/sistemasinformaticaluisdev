@@ -48,9 +48,11 @@ require __DIR__ . '/../../includes/header.php';
             </div>
             <dl class="info-list mt-3">
                 <dt>Equipo</dt><dd id="machineEquipo"></dd>
+                <dt>Marca</dt><dd id="machineMarca"></dd>
                 <dt>Empresa</dt><dd id="machineEmpresa"></dd>
                 <dt>Serie o Placa</dt><dd id="machineSerie"></dd>
                 <dt>A&ntilde;o</dt><dd id="machineAnio"></dd>
+                <dt>Contacto</dt><dd id="machineContacto" style="min-width:0;overflow-wrap:anywhere"></dd>
             </dl>
         </div>
     </div>

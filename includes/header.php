@@ -1,6 +1,17 @@
 <?php
 require_once __DIR__ . '/security.php';
 $user = current_user();
+$profileFallbackUrl = APP_URL . '/img/fotoperfil.jpeg';
+$profilePhotoUrl = $profileFallbackUrl;
+if ($user) {
+    require_once __DIR__ . '/../config/database.php';
+    $profilePhotoQuery = db()->prepare('SELECT w.photo_path FROM users u LEFT JOIN workers w ON w.id = u.worker_id WHERE u.id = :id LIMIT 1');
+    $profilePhotoQuery->execute(['id' => (int) $user['id']]);
+    $profilePhotoPath = (string) ($profilePhotoQuery->fetchColumn() ?: '');
+    if ($profilePhotoPath !== '') {
+        $profilePhotoUrl = APP_URL . '/' . ltrim($profilePhotoPath, '/');
+    }
+}
 ?>
 <!doctype html>
 <html lang="es">
@@ -10,14 +21,16 @@ $user = current_user();
     <meta name="csrf-token" content="<?= e(csrf_token()) ?>">
     <style>#financeNotifCategories .btn,#financeNotifCategories .btn:hover,#financeNotifCategories .btn:focus { font-size:.68rem!important; line-height:1.2; min-height:34px; flex:0 0 auto; white-space:nowrap; padding:.35rem .5rem; border-radius:6px; } tr.finance-notification-highlight > td { background:#eaf3ff!important; box-shadow:inset 0 2px #93c5fd,inset 0 -2px #93c5fd; }</style>
     <title><?= e(APP_NAME) ?></title>
-    <link rel="preconnect" href="https://rsms.me">
-    <link href="https://rsms.me/inter/inter.css" rel="stylesheet">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link href="https://cdn.datatables.net/1.13.8/css/dataTables.bootstrap5.min.css" rel="stylesheet">
-    <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet">
-    <link href="https://cdn.jsdelivr.net/npm/@ttskch/select2-bootstrap4-theme@1.5.2/dist/select2-bootstrap4.min.css" rel="stylesheet">
-    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" rel="stylesheet">
+    <link href="<?= APP_URL ?>/recursos/vendor/inter/inter.css?v=4.1" rel="stylesheet">
+    <link href="<?= APP_URL ?>/recursos/vendor/bootstrap/bootstrap.min.css?v=5.3.3" rel="stylesheet">
+    <link href="<?= APP_URL ?>/recursos/vendor/datatables/dataTables.bootstrap5.min.css?v=1.13.8" rel="stylesheet">
+    <link href="<?= APP_URL ?>/recursos/vendor/select2/select2.min.css?v=4.1.0-rc.0" rel="stylesheet">
+    <link href="<?= APP_URL ?>/recursos/vendor/select2/select2-bootstrap4.min.css?v=1.5.2" rel="stylesheet">
+    <link href="<?= APP_URL ?>/recursos/vendor/fontawesome/css/all.min.css?v=6.5.2" rel="stylesheet">
     <link href="<?= APP_URL ?>/recursos/css/sistema.css?v=<?= filemtime(__DIR__ . '/../recursos/css/sistema.css') ?>" rel="stylesheet">
+    <?php if (basename($_SERVER['SCRIPT_NAME'] ?? '') === 'ingreso.php'): ?>
+    <link href="<?= APP_URL ?>/recursos/css/ingreso.css?v=<?= filemtime(__DIR__ . '/../recursos/css/ingreso.css') ?>" rel="stylesheet">
+    <?php endif; ?>
     <script>window.APP_URL = '<?= APP_URL ?>';</script>
 </head>
 <body>
@@ -86,7 +99,7 @@ $user = current_user();
                 <?php endif; ?>
 
                 <div class="topbar-user">
-                    <span class="topbar-avatar"><img src="https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=100&h=100&q=80" alt="Usuario"></span>
+                    <span class="topbar-avatar"><img src="<?= e($profilePhotoUrl) ?>" alt="Foto de <?= e($user['name']) ?>" onerror="this.onerror=null;this.src=<?= e(json_encode($profileFallbackUrl)) ?>;"></span>
                     <div>
                         <strong><?= e($user['name']) ?></strong>
                         <span><?= e($user['email']) ?></span>
