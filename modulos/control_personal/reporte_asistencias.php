@@ -350,7 +350,7 @@ document.addEventListener('DOMContentLoaded', () => {
             </div>
         </div>
         <div class="attendance-reference-hour-result">
-            <span>Horas extras vigentes</span>
+            <span>Horas extras vigentes <button class="attendance-days-info" type="button" data-bs-toggle="modal" data-bs-target="#attendanceDaysCalculationModal" aria-label="Ver cómo se convierten las horas extras a días" title="¿Cómo se calculan los días?"><i class="fa-solid fa-circle-info" aria-hidden="true"></i></button></span>
             <strong><?= e(attendance_report_hours_label((int) ($monthlyHours['closing_minutes'] ?? 0))) ?></strong>
             <small class="attendance-hemp-days"><?= e(attendance_report_days_label((int) ($monthlyHours['closing_minutes'] ?? 0))) ?></small>
             <small>HEMP + extras del mes (incluye Días Extra) − horas canjeadas − horas compradas + horas descontadas</small>
@@ -847,6 +847,36 @@ document.addEventListener('DOMContentLoaded', () => {
         </div>
         <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button><button type="submit" class="btn btn-primary">Guardar asistencia</button></div>
     </form></div>
+</div>
+<?php endif; ?>
+<?php if ($worker): ?>
+<?php
+$calculationMinutes = (int) ($monthlyHours['closing_minutes'] ?? 0);
+$calculationWholeHours = intdiv($calculationMinutes, 60);
+$calculationRemainingMinutes = $calculationMinutes % 60;
+$calculationNumber = static fn(float $value): string => rtrim(rtrim(number_format($value, 4, '.', ''), '0'), '.');
+?>
+<div class="modal fade" id="attendanceDaysCalculationModal" tabindex="-1" aria-labelledby="attendanceDaysCalculationTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="attendanceDaysCalculationTitle">¿Cómo se calculan los días?</h2>
+                <button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body">
+                <p>Tu saldo en este reporte es <strong><?= e(attendance_report_hours_label($calculationMinutes)) ?></strong>.</p>
+                <ol class="attendance-days-calculation">
+                    <li><strong>Un día equivale a 8 horas y media.</strong><div>8 h 30 min = <b>8.5 horas</b> (30 ÷ 60 = 0.5).</div></li>
+                    <li><strong>Convierte los minutos a horas.</strong><div><?= $calculationRemainingMinutes ?> ÷ 60 = <b><?= e($calculationNumber($calculationRemainingMinutes / 60)) ?> horas</b>.</div></li>
+                    <li><strong>Suma las horas completas.</strong><div><?= $calculationWholeHours ?> + <?= $calculationRemainingMinutes < 0 ? '(' : '' ?><?= e($calculationNumber($calculationRemainingMinutes / 60)) ?><?= $calculationRemainingMinutes < 0 ? ')' : '' ?> = <b><?= e($calculationNumber($calculationMinutes / 60)) ?> horas</b>.</div></li>
+                    <li><strong>Divide entre lo que dura un día.</strong><div><?= e($calculationNumber($calculationMinutes / 60)) ?> ÷ 8.5 = <b><?= e($calculationNumber($calculationMinutes / 510)) ?> días</b> (aproximadamente).</div></li>
+                    <li><strong>Redondea a un decimal.</strong><div>El reporte muestra <b><?= e(attendance_report_days_label($calculationMinutes)) ?></b>.</div></li>
+                </ol>
+                <?php if ($calculationMinutes < 0): ?><p class="small text-danger mt-2 mb-0">El signo negativo indica que el saldo está por debajo de cero.</p><?php endif; ?>
+            </div>
+            <div class="modal-footer"><button class="btn btn-primary" type="button" data-bs-dismiss="modal">Entendido</button></div>
+        </div>
+    </div>
 </div>
 <?php endif; ?>
 <?php require __DIR__ . '/../../includes/footer.php'; ?>
