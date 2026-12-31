@@ -866,12 +866,13 @@ $calculationNumber = static fn(float $value): string => rtrim(rtrim(number_forma
             <div class="modal-body">
                 <p>Tu saldo en este reporte es <strong><?= e(attendance_report_hours_label($calculationMinutes)) ?></strong>.</p>
                 <ol class="attendance-days-calculation">
-                    <li><strong>Un día equivale a 8 horas y media.</strong><div>8 h 30 min = <b>8.5 horas</b> (30 ÷ 60 = 0.5).</div></li>
+                    <li><strong>Base: un día de lunes a viernes.</strong><div>8 h 30 min = <b>8.5 horas</b> (30 ÷ 60 = 0.5).</div></li>
                     <li><strong>Convierte los minutos a horas.</strong><div><?= $calculationRemainingMinutes ?> ÷ 60 = <b><?= e($calculationNumber($calculationRemainingMinutes / 60)) ?> horas</b>.</div></li>
                     <li><strong>Suma las horas completas.</strong><div><?= $calculationWholeHours ?> + <?= $calculationRemainingMinutes < 0 ? '(' : '' ?><?= e($calculationNumber($calculationRemainingMinutes / 60)) ?><?= $calculationRemainingMinutes < 0 ? ')' : '' ?> = <b><?= e($calculationNumber($calculationMinutes / 60)) ?> horas</b>.</div></li>
                     <li><strong>Divide entre lo que dura un día.</strong><div><?= e($calculationNumber($calculationMinutes / 60)) ?> ÷ 8.5 = <b><?= e($calculationNumber($calculationMinutes / 510)) ?> días</b> (aproximadamente).</div></li>
-                    <li><strong>Redondea a un decimal.</strong><div>El reporte muestra <b><?= e(attendance_report_days_label($calculationMinutes)) ?></b>.</div></li>
+                    <li><strong>Redondea a un decimal.</strong><div>Resultado: <b><?= e(attendance_report_days_label($calculationMinutes)) ?></b>.</div></li>
                 </ol>
+                <div class="alert alert-info small mb-0"><strong>Horas extras vigentes</strong> = HEMP (saldo anterior) + horas extras del mes (incluye Días Extra) − horas canjeadas − horas compradas + horas descontadas.</div>
                 <?php if ($calculationMinutes < 0): ?><p class="small text-danger mt-2 mb-0">El signo negativo indica que el saldo está por debajo de cero.</p><?php endif; ?>
             </div>
             <div class="modal-footer"><button class="btn btn-primary" type="button" data-bs-dismiss="modal">Entendido</button></div>
